@@ -13,6 +13,7 @@ import type {
 } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import type { FeedItem, ProjectState } from "./live.ts";
+import { CollapseIcon, useCollapsed } from "./collapse.tsx";
 import { Choice, Segments } from "./menu.tsx";
 import type { Option } from "./menu.tsx";
 import {
@@ -508,6 +509,7 @@ function Feed({ feed }: { feed: Array<FeedItem> }) {
 
 export function OutageView({ projectId, state }: { projectId: string; state: ProjectState }) {
 	const { overview, running, sessions, feed } = state;
+	const [collapsed, toggleCollapsed] = useCollapsed("outage");
 	const [chosen, setChosen] = useState<Set<string>>(new Set());
 	const [prediction, setPrediction] = useState<Prediction | null>(null);
 	const [error, setError] = useState("");
@@ -544,7 +546,7 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 		return <Loading />;
 	}
 	return (
-		<div className="columns">
+		<div className="columns" data-collapsed={collapsed}>
 			<div className="stack">
 				{running.map((e) => (
 					<Running key={e.id} projectId={projectId} experiment={e} />
@@ -586,7 +588,19 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 				)}
 				{targets.length > 0 && prediction && <PredictionView prediction={prediction} />}
 			</div>
-			<div className="stack">
+			<div className="stack dock">
+				<button
+					type="button"
+					className="dock-toggle"
+					aria-expanded={!collapsed}
+					aria-label={collapsed ? "Expand outage panel" : "Collapse outage panel"}
+					title={collapsed ? "Expand outage panel" : "Collapse outage panel"}
+					onClick={toggleCollapsed}
+				>
+					<CollapseIcon side="right" collapsed={collapsed} />
+					{collapsed && <span className="upright">Your outage</span>}
+					{collapsed && targets.length > 0 && <span className="count">{targets.length}</span>}
+				</button>
 				<Launch
 					projectId={projectId}
 					targets={targets}

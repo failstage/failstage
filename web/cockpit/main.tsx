@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { Account, Project, Workspace } from "../../src/shared/protocol.ts";
 import { ApiError, call, errorText } from "./api.ts";
 import { useProject } from "./live.ts";
+import { CollapseIcon, useCollapsed } from "./collapse.tsx";
 import { Menu, MenuLink } from "./menu.tsx";
 import { OutageView } from "./outage.tsx";
 import { AdminView, TeamView } from "./people.tsx";
@@ -57,19 +58,22 @@ function NavLink({
 	icon,
 	href,
 	current,
+	tip,
 	children,
 }: {
 	icon: keyof typeof ICONS;
 	href: string;
 	current: boolean;
+	/** Shows the name on hover, for when only the icon is visible. */
+	tip: boolean;
 	children: string;
 }) {
 	return (
-		<a href={href} aria-current={current ? "page" : undefined}>
+		<a href={href} aria-current={current ? "page" : undefined} title={tip ? children : undefined}>
 			<svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true">
 				<path d={ICONS[icon]} />
 			</svg>
-			{children}
+			<span className="label">{children}</span>
 		</a>
 	);
 }
@@ -148,6 +152,7 @@ function ProjectPages({
 
 function Shell({ account, reload }: { account: Account; reload: () => Promise<void> }) {
 	const route = useRoute();
+	const [collapsed, toggleCollapsed] = useCollapsed("menu");
 	const usable = account.workspaces.filter((w) => !w.suspended);
 	const at = "id" in route ? route.id : "";
 	const workspace: Workspace | undefined =
@@ -163,7 +168,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 	const name = account.email || "Administrator";
 
 	const frame: Frame = (page, children) => (
-		<div className="app">
+		<div className="app" data-collapsed={collapsed}>
 			<header className="side">
 				<a className="brand" href="#/" aria-label="Failstage, start page">
 					<Logo />
@@ -174,6 +179,9 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 						label={project ? `Project: ${project.name}` : "Choose a project"}
 						button={
 							<>
+								<span className="initial" aria-hidden="true">
+									{project?.name.slice(0, 1).toUpperCase() ?? "+"}
+								</span>
 								<strong>{project?.name ?? "New project"}</strong>
 								{usable.length > 1 && <span className="of">{workspace.name}</span>}
 							</>
@@ -210,22 +218,43 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 				<nav aria-label="Main">
 					{project &&
 						PROJECT_PAGES.map((p) => (
-							<NavLink key={p} icon={p} href={projectLink(project.id, p)} current={page === p}>
+							<NavLink
+								key={p}
+								icon={p}
+								href={projectLink(project.id, p)}
+								current={page === p}
+								tip={collapsed}
+							>
 								{PAGE_NAMES[p]}
 							</NavLink>
 						))}
 					{project && <hr />}
 					{workspace && (
-						<NavLink icon="team" href={`#/team/${workspace.id}`} current={isTeamPage}>
+						<NavLink
+							icon="team"
+							href={`#/team/${workspace.id}`}
+							current={isTeamPage}
+							tip={collapsed}
+						>
 							Team
 						</NavLink>
 					)}
 					{account.isAdmin && (
-						<NavLink icon="admin" href="#/admin" current={isAdminPage}>
+						<NavLink icon="admin" href="#/admin" current={isAdminPage} tip={collapsed}>
 							Admin
 						</NavLink>
 					)}
 				</nav>
+				<button
+					type="button"
+					className="collapse"
+					aria-expanded={!collapsed}
+					title={collapsed ? "Expand menu" : undefined}
+					onClick={toggleCollapsed}
+				>
+					<CollapseIcon side="left" collapsed={collapsed} />
+					<span className="label">{collapsed ? "Expand menu" : "Collapse menu"}</span>
+				</button>
 				<Menu
 					label="Account"
 					button={

@@ -226,6 +226,7 @@ label.check {
 	grid-template-columns: 232px minmax(0, 1fr);
 }
 .body {
+	container: body / inline-size;
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
@@ -345,6 +346,66 @@ label.check {
 	margin: 10px 0;
 	border: 0;
 	border-top: 1px solid var(--bar-2);
+}
+.initial {
+	display: none;
+}
+.collapse-icon {
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.side .collapse {
+	display: flex;
+	align-items: center;
+	gap: 11px;
+	min-height: 38px;
+	padding: 0 10px;
+	border-color: transparent;
+	background: none;
+	color: var(--bar-ink-2);
+}
+.side .collapse:hover {
+	color: var(--bar-ink);
+}
+@media (min-width: 901px) {
+	.app[data-collapsed="true"] {
+		grid-template-columns: 62px minmax(0, 1fr);
+
+		.label,
+		.brand span,
+		.side strong,
+		.side .of,
+		.side .name {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.side .chevron {
+			display: none;
+		}
+		.side .brand {
+			padding-inline: 5px;
+		}
+		.initial {
+			display: block;
+			font-weight: 700;
+		}
+		.side > .menu > button {
+			justify-content: center;
+			padding-inline: 0;
+		}
+	}
+}
+@media (max-width: 900px) {
+	.side .collapse {
+		display: none;
+	}
 }
 .avatar {
 	flex: none;
@@ -679,10 +740,76 @@ main {
 	gap: 20px;
 	align-items: start;
 }
-@media (max-width: 1360px) {
+.dock {
+	position: relative;
+}
+.dock-toggle {
+	display: none;
+}
+/* The panel sits beside the table when there is room, and can be collapsed. */
+@container body (max-width: 1128px) {
 	.columns {
 		grid-template-columns: minmax(0, 1fr);
 	}
+}
+@container body (min-width: 1128.02px) {
+	.dock-toggle {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		z-index: 1;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		min-height: 32px;
+		padding: 0;
+		border-color: transparent;
+		background: none;
+		color: var(--ink-2);
+	}
+	.dock-toggle:hover {
+		background: var(--plane);
+		color: var(--ink);
+	}
+	.dock-toggle + .panel > header {
+		padding-right: 34px;
+	}
+	.columns[data-collapsed="true"] {
+		grid-template-columns: minmax(0, 1fr) 44px;
+	}
+	.columns[data-collapsed="true"] .dock > .panel {
+		display: none;
+	}
+	.columns[data-collapsed="true"] .dock-toggle {
+		position: static;
+		width: 100%;
+		padding: 13px 0;
+		gap: 12px;
+		justify-items: center;
+		align-content: start;
+		border-color: var(--line);
+		border-radius: 8px;
+		background: var(--surface);
+		color: var(--ink);
+	}
+	.columns[data-collapsed="true"] .dock-toggle:hover {
+		border-color: var(--line-2);
+	}
+}
+.upright {
+	writing-mode: vertical-rl;
+	font-weight: 600;
+}
+.count {
+	min-width: 22px;
+	padding: 1px 6px;
+	border-radius: 11px;
+	background: var(--danger);
+	color: #fff;
+	font-size: 12.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	text-align: center;
 }
 .stack {
 	display: grid;

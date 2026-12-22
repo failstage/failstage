@@ -56,10 +56,13 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	const code = await chosen.evaluate(() =>
 		sessionStorage.getItem("failstage:session")!.slice(0, 4).toUpperCase(),
 	);
-	await cockpit.getByRole("checkbox", { name: /recommendations/ }).check();
-	await cockpit.getByRole("checkbox", { name: /payments/ }).check();
-	await cockpit.getByRole("checkbox", { name: /profile/ }).check();
-	await cockpit.getByRole("checkbox", { name: new RegExp(code) }).check();
+	const choose = async () => {
+		await cockpit.getByRole("checkbox", { name: /recommendations/ }).check();
+		await cockpit.getByRole("checkbox", { name: /payments/ }).check();
+		await cockpit.getByRole("checkbox", { name: /profile/ }).check();
+		await cockpit.getByRole("checkbox", { name: new RegExp(code) }).check();
+	};
+	await choose();
 	await expect(cockpit.getByText("What should happen")).toBeVisible();
 	// The table drops page columns that don't fit, and brings them back.
 	const table = cockpit.locator(".scroll", { has: cockpit.locator(".matrix") });
@@ -80,6 +83,21 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 			})
 			.toBe(0);
 	}
+	// Both side panels collapse to give the table more room, and stay that way.
+	await cockpit.setViewportSize({ width: 1440, height: 900 });
+	const width = () => table.evaluate((e) => e.clientWidth);
+	const before = await width();
+	await cockpit.getByRole("button", { name: "Collapse menu" }).click();
+	await cockpit.getByRole("button", { name: "Collapse outage panel" }).click();
+	await expect.poll(width).toBeGreaterThan(before + 400);
+	await expect(cockpit.getByRole("button", { name: "Start outage" })).toBeHidden();
+	await shoot(cockpit, "1-collapsed");
+	await cockpit.reload();
+	await expect(cockpit.getByRole("link", { name: "Usage" })).toBeVisible();
+	await cockpit.getByRole("button", { name: "Expand outage panel" }).click();
+	await cockpit.getByRole("button", { name: "Expand menu" }).click();
+	await expect.poll(width).toBe(before);
+	await choose();
 	await cockpit.setViewportSize(size);
 
 	// The dropdown can be used with the keyboard alone.
