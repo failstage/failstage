@@ -290,3 +290,10 @@ export interface LinkInfo {
 	/** The email already has an account. */
 	existing: boolean;
 }
+
+/** What the sign-in page needs to know. */
+export interface PublicConfig {
+	email: boolean;
+	termsUrl: string | null;
+	privacyUrl: string | null;
+}

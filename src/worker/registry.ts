@@ -117,6 +117,37 @@ export class Registry extends DurableObject<Env> {
 			now,
 		);
 		this.sql.exec("INSERT OR IGNORE INTO members VALUES (?, ?, 'owner')", MAIN, ADMIN);
+		void ctx.blockConcurrencyWhile(async () => {
+			if ((await ctx.storage.getAlarm()) === null) {
+				await ctx.storage.setAlarm(now + DAY);
+			}
+		});
+	}
+
+	/** Once a day, deletes email addresses and links that are no longer needed. */
+	override async alarm(): Promise<void> {
+		this.cleanUp(Date.now());
+		await this.ctx.storage.setAlarm(Date.now() + DAY);
+	}
+
+	cleanUp(now: number): void {
+		// Recent ones still count towards the limits on sending email.
+		this.sql.exec(
+			"DELETE FROM invites WHERE (open = 0 OR expires_at < ?) AND created_at < ?",
+			now,
+			now - DAY,
+		);
+		this.sql.exec("DELETE FROM logins WHERE expires_at < ?", now - DAY);
+		this.deletePeopleWithoutWorkspace();
+		this.sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
+	}
+
+	private deletePeopleWithoutWorkspace(): void {
+		this.sql.exec(
+			"DELETE FROM users WHERE is_admin = 0 AND id NOT IN (SELECT user_id FROM members)",
+		);
+		this.sql.exec("DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)");
+		this.sql.exec("DELETE FROM logins WHERE user_id NOT IN (SELECT id FROM users)");
 	}
 
 	private first<T extends Row>(query: string, ...params: Array<SqlStorageValue>): T | null {
@@ -468,11 +499,7 @@ export class Registry extends DurableObject<Env> {
 		this.sql.exec("DELETE FROM members WHERE workspace_id = ?", id);
 		this.sql.exec("DELETE FROM invites WHERE workspace_id = ?", id);
 		this.sql.exec("DELETE FROM workspaces WHERE id = ?", id);
-		this.sql.exec(
-			"DELETE FROM users WHERE is_admin = 0 AND id NOT IN (SELECT user_id FROM members)",
-		);
-		this.sql.exec("DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)");
-		this.sql.exec("DELETE FROM logins WHERE user_id NOT IN (SELECT id FROM users)");
+		this.deletePeopleWithoutWorkspace();
 		return null;
 	}
 

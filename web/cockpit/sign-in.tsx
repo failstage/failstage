@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import type { LinkInfo } from "../../src/shared/protocol.ts";
+import type { LinkInfo, PublicConfig } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 
 /** AGPL asks for this link. If you change Failstage, point it at your version. */
@@ -11,6 +11,34 @@ export function SourceLink() {
 		<a className="muted" href={SOURCE_URL} target="_blank" rel="noreferrer">
 			Source code
 		</a>
+	);
+}
+
+const NO_CONFIG: PublicConfig = { email: false, termsUrl: null, privacyUrl: null };
+
+function useConfig(): PublicConfig | null {
+	const [config, setConfig] = useState<PublicConfig | null>(null);
+	useEffect(() => {
+		call<PublicConfig>("/config").then(setConfig, () => setConfig(NO_CONFIG));
+	}, []);
+	return config;
+}
+
+/** Shown only if whoever runs this server has set these links. */
+function Legal({ config }: { config: PublicConfig | null }) {
+	return (
+		<>
+			{config?.termsUrl && (
+				<a href={config.termsUrl} target="_blank" rel="noreferrer">
+					Terms
+				</a>
+			)}
+			{config?.privacyUrl && (
+				<a href={config.privacyUrl} target="_blank" rel="noreferrer">
+					Privacy policy
+				</a>
+			)}
+		</>
 	);
 }
 
@@ -106,17 +134,12 @@ function EmailForm() {
 }
 
 export function SignIn({ onDone }: { onDone: () => void }) {
-	const [email, setEmail] = useState<boolean | null>(null);
+	const config = useConfig();
 	const [asAdmin, setAsAdmin] = useState(false);
-	useEffect(() => {
-		call<{ email: boolean }>("/config").then(
-			(config) => setEmail(config.email),
-			() => setEmail(false),
-		);
-	}, []);
-	if (email === null) {
+	if (config === null) {
 		return null;
 	}
+	const { email } = config;
 	return (
 		<>
 			{email && !asAdmin ? <EmailForm /> : <AdminForm onDone={onDone} />}
@@ -128,6 +151,9 @@ export function SignIn({ onDone }: { onDone: () => void }) {
 				) : (
 					<span className="muted">Not the administrator? Ask them for a sign-in link.</span>
 				)}
+			</p>
+			<p className="below row legal">
+				<Legal config={config} />
 			</p>
 		</>
 	);
@@ -156,6 +182,7 @@ export function OpenLink({ link, onDone }: { link: OpenedLink; onDone: () => voi
 	const [info, setInfo] = useState<LinkInfo | null>(null);
 	const [problem, setProblem] = useState("");
 	const [workspaceName, setWorkspaceName] = useState("");
+	const config = useConfig();
 	useEffect(() => {
 		call<LinkInfo>("/auth/inspect", "POST", link).then(setInfo, (error: unknown) =>
 			setProblem(errorText(error)),
@@ -208,6 +235,12 @@ export function OpenLink({ link, onDone }: { link: OpenedLink; onDone: () => voi
 			<button type="submit" className="primary">
 				{isLogin ? "Sign in" : "Accept invitation"}
 			</button>
+			{!isLogin && config?.termsUrl && (
+				<p className="muted">By accepting, you agree to the terms.</p>
+			)}
+			<div className="row">
+				<Legal config={config} />
+			</div>
 		</Card>
 	);
 }

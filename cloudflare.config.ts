@@ -10,6 +10,10 @@ const domain = process.env["FAILSTAGE_DOMAIN"];
 /** Where emails come from, such as hello@example.com. Without it, none are sent. */
 const emailFrom = process.env["FAILSTAGE_EMAIL_FROM"];
 
+/** Your own terms and privacy policy, linked where people sign in. Optional. */
+const termsUrl = process.env["FAILSTAGE_TERMS_URL"];
+const privacyUrl = process.env["FAILSTAGE_PRIVACY_URL"];
+
 export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "failstage",
@@ -34,6 +38,8 @@ export default defineConfig(({ mode }) => ({
 						EMAIL_FROM: bindings.text(emailFrom),
 					}
 				: null),
+			...(termsUrl ? { TERMS_URL: bindings.text(termsUrl) } : null),
+			...(privacyUrl ? { PRIVACY_URL: bindings.text(privacyUrl) } : null),
 		},
 		exports: {
 			ProjectRoom: exports.durableObject({ storage: "sqlite" }),

@@ -37,6 +37,8 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 
 To have invitations and sign-in links emailed, [set up the domain for Cloudflare Email Sending](https://developers.cloudflare.com/email-service/) and also set `FAILSTAGE_EMAIL_FROM=hello@example.com` on every deploy. Emailing people outside your Cloudflare account needs the Workers Paid plan.
 
+Set `FAILSTAGE_TERMS_URL` and `FAILSTAGE_PRIVACY_URL` in the same way to link your own terms and privacy policy where people sign in.
+
 ## Invite people
 
 Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**.
@@ -67,7 +69,7 @@ Every outage has a time limit that the browser enforces. It also ends if the bro
 | Error names and messages, without quoted values and numbers      | What people type                                             |
 | During outages, page pictures with all letters and digits masked | Images, links, and the original text                         |
 
-Readable names in URLs can't be told apart from fixed ones. Group them with `data-routes="/products/:slug, /blog/:slug"`. History and pictures are deleted after 30 days.
+Readable names in URLs can't be told apart from fixed ones. Group them with `data-routes="/products/:slug, /blog/:slug"`. History, outage results and pictures are deleted after 30 days.
 
 ### Limits
 

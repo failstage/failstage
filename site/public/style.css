@@ -349,3 +349,23 @@ header nav {
 	display: flex;
 	gap: 24px;
 }
+
+.legal {
+	max-width: 44em;
+	padding: 56px 0 72px;
+	display: grid;
+	gap: 16px;
+}
+.legal h1 {
+	font-size: clamp(34px, 5vw, 48px);
+}
+.legal h2 {
+	font-size: 23px;
+	margin-top: 20px;
+}
+.legal ul {
+	margin: 0;
+	padding-left: 22px;
+	display: grid;
+	gap: 8px;
+}

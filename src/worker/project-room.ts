@@ -771,6 +771,8 @@ export class ProjectRoom extends DurableObject<Env> {
 			"DELETE FROM snapshots WHERE exp IN (SELECT id FROM experiments WHERE started_at < ?)",
 			now - KEEP,
 		);
+		this.sql.exec("DELETE FROM experiments WHERE status = 'done' AND started_at < ?", now - KEEP);
+		this.sql.exec("DELETE FROM usage WHERE day < ?", Math.floor((now - KEEP) / DAY));
 		await this.scheduleAlarm();
 	}
 }

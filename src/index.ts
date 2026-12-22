@@ -1,4 +1,4 @@
-import type { Account, Project, Workspace } from "./shared/protocol.ts";
+import type { Account, Project, PublicConfig, Workspace } from "./shared/protocol.ts";
 import { hashToken, isAdminToken, newToken, readSession, sessionCookie } from "./worker/auth.ts";
 import { demoApi } from "./worker/demo-api.ts";
 import { canSendEmail, inviteEmail, sendEmail, signInEmail } from "./worker/email.ts";
@@ -82,7 +82,11 @@ async function publicApi(call: Call, route: string): Promise<Response | null> {
 		Response.json({ ok: true }, { headers: { "set-cookie": sessionCookie(request, token) } });
 	switch (route) {
 		case "GET /config":
-			return Response.json({ email: canSendEmail(env) });
+			return Response.json({
+				email: canSendEmail(env),
+				termsUrl: env.TERMS_URL ?? null,
+				privacyUrl: env.PRIVACY_URL ?? null,
+			} satisfies PublicConfig);
 		case "POST /auth/admin": {
 			const { token } = await request.json<{ token?: unknown }>();
 			if (!(await isAdminToken(String(token ?? ""), env.ADMIN_TOKEN))) {

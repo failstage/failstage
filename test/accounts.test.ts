@@ -290,6 +290,30 @@ describe("suspending and deleting", () => {
 	});
 });
 
+describe("cleaning up", () => {
+	it("deletes email addresses that are no longer needed", async () => {
+		const registry = exports.Registry.getByName("cleanup");
+		await runInDurableObject(registry, async (instance: Registry, state) => {
+			const later = Date.now() + 8 * 86_400_000;
+			instance.invite("expired@n.test", null, "a");
+			instance.invite("joined@n.test", null, "b");
+			instance.acceptInvite("b", "November", null, "session");
+			const count = (table: string) =>
+				state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n;
+			instance.cleanUp(Date.now());
+			expect([count("invites"), count("users")]).toEqual([2, 2]);
+			instance.cleanUp(later);
+			expect([count("invites"), count("users")]).toEqual([0, 2]);
+			const { workspaces } = instance.account("session")!;
+			// Someone who is in no workspace any more is forgotten.
+			state.storage.sql.exec("DELETE FROM members WHERE workspace_id = ?", workspaces[0].id);
+			instance.cleanUp(later);
+			expect([count("users"), count("sessions")]).toEqual([1, 0]);
+			expect(await state.storage.getAlarm()).not.toBeNull();
+		});
+	});
+});
+
 describe("upgrading", () => {
 	it("gives projects from before accounts existed to the administrator", async () => {
 		const registry = exports.Registry.getByName("upgrade");
