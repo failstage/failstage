@@ -434,14 +434,14 @@ label.check {
 	box-shadow: 0 12px 32px rgb(6 18 28 / 0.22);
 	animation: pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-@media (min-width: 801px) {
+@media (min-width: 901px) {
 	.side > .menu:last-child .pop {
 		top: auto;
 		bottom: calc(100% + 6px);
 	}
 }
 /* The sidebar becomes a bar with a row of tabs. */
-@media (max-width: 800px) {
+@media (max-width: 900px) {
 	.app {
 		display: flex;
 		flex-direction: column;
@@ -679,7 +679,7 @@ main {
 	gap: 20px;
 	align-items: start;
 }
-@media (max-width: 1180px) {
+@media (max-width: 1360px) {
 	.columns {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -750,22 +750,53 @@ tbody tr:last-child td {
 	width: auto;
 	min-width: 100%;
 }
-.matrix th.route {
-	max-width: 132px;
+.matrix th {
+	padding-bottom: 10px;
+}
+.matrix th.num {
+	white-space: nowrap;
+}
+.matrix td:nth-child(-n + 3):not(.cell),
+.matrix th:nth-child(-n + 3):not(.route) {
+	padding-right: 16px;
+}
+/* As wide as the path, so it stays on one line until it gets very long. */
+.matrix .path {
+	width: max-content;
+	max-width: 240px;
 	overflow-wrap: break-word;
+}
+.matrix th.route {
+	padding-inline: 8px;
 	text-align: center;
-	padding: 0 4px 7px;
+}
+/* Page names wrap only between the parts of the path. */
+.matrix th.route .part {
+	display: inline-block;
+	max-width: 130px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	vertical-align: bottom;
+}
+.matrix .meter {
+	grid-template-columns: 56px 24px;
 }
 .matrix td.cell {
 	text-align: center;
-	padding: 2px;
-	min-width: 62px;
+	padding: 4px;
+	min-width: 64px;
 }
 .matrix td.cell span {
 	display: block;
 	padding: 7px 4px;
 	border-radius: 4px;
 	font-variant-numeric: tabular-nums;
+}
+@media (max-width: 900px) {
+	.matrix .path {
+		max-width: 170px;
+	}
 }
 tr[data-on="true"] {
 	background: var(--plane);

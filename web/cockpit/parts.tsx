@@ -67,11 +67,11 @@ export function Status({ severity }: { severity: Severity }) {
 	);
 }
 
-/** Lets long page paths wrap after a slash and not in the middle of a word. */
+/** Lets long paths wrap after a slash, but never right after the first one. */
 export function Route({ path }: { path: string }) {
-	return path.split(/(?<=\/)/).map((part, i) => (
+	return path.split(/(?<=[^/]\/)/).map((part, i) => (
 		<Fragment key={i}>
-			{part}
+			<span className="part">{part}</span>
 			<wbr />
 		</Fragment>
 	));

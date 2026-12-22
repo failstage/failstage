@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { targetKey } from "../../src/shared/paths.ts";
 import type {
 	EndpointStats,
@@ -30,6 +30,34 @@ import {
 } from "./parts.tsx";
 
 const MAX_COLUMNS = 8;
+const MIN_COLUMNS = 3;
+
+/** Shows as many columns as fit. On phones the last few scroll sideways. */
+function useColumns(endpoints: Array<EndpointStats>, routes: Array<RouteStats>) {
+	const box = useRef<HTMLDivElement>(null);
+	const [count, setCount] = useState(MAX_COLUMNS);
+	useLayoutEffect(() => {
+		const { current } = box;
+		if (current && count > MIN_COLUMNS && current.scrollWidth > current.clientWidth) {
+			setCount(count - 1);
+		}
+	}, [count, endpoints, routes]);
+	useEffect(() => {
+		let width = box.current?.clientWidth ?? 0;
+		const observer = new ResizeObserver(([entry]) => {
+			// A scrollbar that comes and goes is not a reason to start over.
+			if (entry && Math.abs(entry.contentRect.width - width) > 20) {
+				({ width } = entry.contentRect);
+				setCount(MAX_COLUMNS);
+			}
+		});
+		if (box.current) {
+			observer.observe(box.current);
+		}
+		return () => observer.disconnect();
+	}, []);
+	return { box, count };
+}
 
 /** Which pages call which endpoints. Rows are chosen for the next outage. */
 function DependencyMatrix({
@@ -43,89 +71,110 @@ function DependencyMatrix({
 	chosen: Set<string>;
 	onToggle: (keys: Array<string>, on: boolean) => void;
 }) {
-	const columns = routes.slice(0, MAX_COLUMNS);
+	const { box, count } = useColumns(endpoints, routes);
+	const columns = routes.slice(0, count);
+	const tested = endpoints.some((e) => e.lastTest);
 	const origins = [...new Set(endpoints.map((e) => e.origin))];
 	return (
-		<div className="scroll">
-			<table className="matrix">
-				<thead>
-					<tr>
-						<th>Endpoint</th>
-						<th title="Page visits out of 100 that could break">At risk</th>
-						<th title="Page visits out of 100 that broke in the last test">Last test</th>
-						{columns.map((r) => (
-							<th key={r.route} className="route mono" title={`${percent(r.traffic)} of visits`}>
-								<Route path={r.route} />
-							</th>
-						))}
-					</tr>
-				</thead>
-				{origins.map((origin) => {
-					const rows = endpoints.filter((e) => e.origin === origin);
-					const keys = rows.map(targetKey);
-					const all = keys.every((key) => chosen.has(key));
-					return (
-						<tbody key={origin}>
-							<tr>
-								<td colSpan={3 + columns.length}>
-									<label className="check">
-										<input type="checkbox" checked={all} onChange={() => onToggle(keys, !all)} />
-										<strong>{origin}</strong>
-										<span className="muted">whole service</span>
-									</label>
-								</td>
-							</tr>
-							{rows.map((e) => {
-								const key = targetKey(e);
-								return (
-									<tr key={key} data-on={chosen.has(key)}>
-										<td>
-											<label className="check">
-												<input
-													type="checkbox"
-													checked={chosen.has(key)}
-													onChange={() => onToggle([key], !chosen.has(key))}
-												/>
-												<span className="mono">
-													<span className="muted">{e.method}</span> {e.path}
-												</span>
-											</label>
-										</td>
-										<td>
-											<Meter value={e.score} />
-										</td>
-										<td className="num">
-											{e.lastTest ? e.lastTest.score : <span className="muted">–</span>}
-										</td>
-										{columns.map((r) => {
-											const exposure = e.routes.find((x) => x.route === r.route)?.exposure ?? 0;
-											return (
-												<td
-													key={r.route}
-													className="cell"
-													title={`${percent(exposure)} of visits to ${r.route} call ${e.method} ${e.path}`}
-												>
-													<span
-														style={{
-															background:
-																exposure > 0
-																	? `rgb(var(--cell) / ${0.1 + exposure * 0.35})`
-																	: "none",
-														}}
-													>
-														{exposure > 0 ? percent(exposure) : <span className="muted">·</span>}
+		<>
+			<div className="scroll" ref={box}>
+				<table className="matrix">
+					<thead>
+						<tr>
+							<th>Endpoint</th>
+							<th title="Page visits out of 100 that could break">At risk</th>
+							{tested && (
+								<th className="num" title="Page visits out of 100 that broke in the last test">
+									Last test
+								</th>
+							)}
+							{columns.map((r) => (
+								<th
+									key={r.route}
+									className="route mono"
+									title={`${r.route}, ${percent(r.traffic)} of visits`}
+								>
+									<span>
+										<Route path={r.route} />
+									</span>
+								</th>
+							))}
+						</tr>
+					</thead>
+					{origins.map((origin) => {
+						const rows = endpoints.filter((e) => e.origin === origin);
+						const keys = rows.map(targetKey);
+						const all = keys.every((key) => chosen.has(key));
+						return (
+							<tbody key={origin}>
+								<tr>
+									<td colSpan={(tested ? 3 : 2) + columns.length}>
+										<label className="check">
+											<input type="checkbox" checked={all} onChange={() => onToggle(keys, !all)} />
+											<strong>{origin}</strong>
+											<span className="muted">whole service</span>
+										</label>
+									</td>
+								</tr>
+								{rows.map((e) => {
+									const key = targetKey(e);
+									return (
+										<tr key={key} data-on={chosen.has(key)}>
+											<td>
+												<label className="check">
+													<input
+														type="checkbox"
+														checked={chosen.has(key)}
+														onChange={() => onToggle([key], !chosen.has(key))}
+													/>
+													<span className="path mono">
+														<span className="muted">{e.method}</span> <Route path={e.path} />
 													</span>
+												</label>
+											</td>
+											<td>
+												<Meter value={e.score} />
+											</td>
+											{tested && (
+												<td className="num">
+													{e.lastTest ? e.lastTest.score : <span className="muted">–</span>}
 												</td>
-											);
-										})}
-									</tr>
-								);
-							})}
-						</tbody>
-					);
-				})}
-			</table>
-		</div>
+											)}
+											{columns.map((r) => {
+												const exposure = e.routes.find((x) => x.route === r.route)?.exposure ?? 0;
+												return (
+													<td
+														key={r.route}
+														className="cell"
+														title={`${percent(exposure)} of visits to ${r.route} call ${e.method} ${e.path}`}
+													>
+														<span
+															style={{
+																background:
+																	exposure > 0
+																		? `rgb(var(--cell) / ${0.1 + exposure * 0.35})`
+																		: "none",
+															}}
+														>
+															{exposure > 0 ? percent(exposure) : <span className="muted">·</span>}
+														</span>
+													</td>
+												);
+											})}
+										</tr>
+									);
+								})}
+							</tbody>
+						);
+					})}
+				</table>
+			</div>
+			{routes.length > columns.length && (
+				<p className="muted">
+					Showing the {columns.length} busiest of {routes.length} pages.
+				</p>
+			)}
+		</>
 	);
 }
 
@@ -528,11 +577,6 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 								setChosen(next);
 							}}
 						/>
-					)}
-					{overview.routes.length > MAX_COLUMNS && (
-						<p className="muted">
-							Showing the {MAX_COLUMNS} busiest of {overview.routes.length} pages.
-						</p>
 					)}
 				</section>
 				{error && (

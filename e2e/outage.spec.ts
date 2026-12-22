@@ -61,6 +61,27 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await cockpit.getByRole("checkbox", { name: /profile/ }).check();
 	await cockpit.getByRole("checkbox", { name: new RegExp(code) }).check();
 	await expect(cockpit.getByText("What should happen")).toBeVisible();
+	// The table drops page columns that don't fit, and brings them back.
+	const table = cockpit.locator(".scroll", { has: cockpit.locator(".matrix") });
+	const size = cockpit.viewportSize()!;
+	for (const [width, columns] of [
+		[820, 3],
+		[920, 3],
+		[1366, 3],
+		[1700, 5],
+	] as const) {
+		await cockpit.setViewportSize({ width, height: 900 });
+		await expect
+			.poll(() => table.locator("th.route").count(), { message: `columns at ${width}` })
+			.toBeGreaterThanOrEqual(columns);
+		await expect
+			.poll(() => table.evaluate((e) => e.scrollWidth - e.clientWidth), {
+				message: `cut off at ${width}`,
+			})
+			.toBe(0);
+	}
+	await cockpit.setViewportSize(size);
+
 	// The dropdown can be used with the keyboard alone.
 	const how = cockpit.getByRole("combobox", { name: /How it fails/ });
 	await how.press("Enter");
