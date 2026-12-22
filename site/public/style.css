@@ -345,7 +345,12 @@ footer {
 	}
 }
 
-header nav {
+header nav,
+footer nav {
+	flex-wrap: wrap;
+}
+header nav,
+footer nav {
 	display: flex;
 	gap: 24px;
 }
