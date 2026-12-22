@@ -81,7 +81,7 @@ Open the cockpit, then the demo shop at `/demo/`. The shop handles some failures
 | `npm test -- --run` | Unit and Worker tests                                                                                    |
 | `npm run e2e`       | Browser tests against the self-hosted build (first run `npx playwright install chromium-headless-shell`) |
 
-`web/sdk` is the script, `web/cockpit` the interface, `src/worker` the server, and `src/shared` the protocol and scoring.
+`web/sdk` is the script, `web/cockpit` the interface, `src/worker` the server, and `src/shared` the protocol and scoring. `site` is the public page at failstage.com (`npm run deploy:site`).
 
 ## License
 

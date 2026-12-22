@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Failstage: see what your web app does when an API goes down</title>
+		<meta
+			name="description"
+			content="Add one script tag, take a service down in your own browser, and see what breaks. Open source, for staging."
+		/>
+		<link rel="canonical" href="https://failstage.com/" />
+		<meta property="og:title" content="What does your app do when an API goes down?" />
+		<meta
+			property="og:description"
+			content="Failstage lets you find out on staging, with one script tag. Open source."
+		/>
+		<meta property="og:url" content="https://failstage.com/" />
+		<meta property="og:image" content="https://failstage.com/share.png" />
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="preload" href="/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="stylesheet" href="/style.css" />
+		<script type="module" src="/demo.js"></script>
+	</head>
+	<body>
+		<header>
+			<span class="brand"><img src="/icon.svg" alt="" width="28" height="28" />Failstage</span>
+			<a href="https://github.com/failstage/failstage">GitHub</a>
+		</header>
+		<main>
+			<section class="hero">
+				<div class="pitch">
+					<h1>What does your app do when an API goes down?</h1>
+					<p>
+						Failstage lets you find out on staging. Pick a service, take it down in your own
+						browser, and see which pages break and which ones cope.
+					</p>
+					<p class="actions">
+						<a class="button" href="https://github.com/failstage/failstage">Get it on GitHub</a>
+						<span>Early version, free and open source</span>
+					</p>
+				</div>
+				<div class="demo">
+					<fieldset>
+						<legend>Try it: switch off a service</legend>
+						<label
+							><input type="checkbox" role="switch" checked data-service="reviews" /><span
+								>Reviews</span
+							></label
+						>
+						<label
+							><input type="checkbox" role="switch" checked data-service="picks" /><span
+								>Suggestions</span
+							></label
+						>
+						<label
+							><input type="checkbox" role="switch" checked data-service="payments" /><span
+								>Payments</span
+							></label
+						>
+					</fieldset>
+					<div class="shop" aria-label="Sample shop">
+						<div class="bar">Northfield Supply</div>
+						<div class="page" id="page">
+							<div class="product">
+								<svg viewBox="0 0 80 80" aria-hidden="true">
+									<path d="M28 12l-16 9 5 16 7-3v36h32V34l7 3 5-16-16-9c-3 5-7 7-12 7s-9-2-12-7z" />
+								</svg>
+								<div>
+									<strong>Field Tee</strong>
+									<span>$39</span>
+									<button type="button" id="buy">Buy now</button>
+								</div>
+							</div>
+							<p class="review" id="review">“Exactly as described, and it fits well.”</p>
+							<div class="picks" id="picks">
+								<span>Trail Boots</span><span>Wool Beanie</span><span>Canvas Tote</span>
+							</div>
+						</div>
+						<p class="waiting" id="waiting" hidden>Loading…</p>
+					</div>
+					<p class="outcome" id="outcome" role="status">Everything is up. The page works.</p>
+				</div>
+			</section>
+
+			<section class="how">
+				<h2>One script tag, and the rest happens in the web app</h2>
+				<pre><code>&lt;script src="https://your-failstage/sdk.js" data-key="pk_…"&gt;&lt;/script&gt;</code></pre>
+				<ol>
+					<li>
+						<h3>It learns</h3>
+						<p>As people use your staging site, it maps which pages call which endpoints.</p>
+					</li>
+					<li>
+						<h3>It predicts</h3>
+						<p>Choose an endpoint to see which pages and journeys an outage would hit.</p>
+					</li>
+					<li>
+						<h3>You take it down</h3>
+						<p>Only in the browser sessions you choose. Your real services keep running.</p>
+					</li>
+					<li>
+						<h3>You see what broke</h3>
+						<p>Live results, with the page pictured before and during the outage.</p>
+					</li>
+				</ol>
+			</section>
+		</main>
+		<footer>
+			<p>Host it yourself with Docker or on Cloudflare. The server is AGPL, the script is MIT.</p>
+			<a href="https://github.com/failstage/failstage#readme">Read the docs</a>
+		</footer>
+	</body>
+</html>

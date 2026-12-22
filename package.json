@@ -19,7 +19,8 @@
 		"typecheck": "cf workers types && vp check --no-fmt --no-lint",
 		"sdk": "vp build --config vite.sdk.config.ts",
 		"e2e": "playwright test",
-		"start": "workerd serve --experimental -s http=*:8787 --data-dir ./data ."
+		"start": "workerd serve --experimental -s http=*:8787 --data-dir ./data .",
+		"deploy:site": "cd site && cf deploy ./public"
 	},
 	"dependencies": {
 		"react": "^19.3.1",
