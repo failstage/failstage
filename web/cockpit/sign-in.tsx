@@ -6,13 +6,8 @@ import { call, errorText } from "./api.ts";
 /** AGPL asks for this link. If you change Failstage, point it at your version. */
 const SOURCE_URL = "https://github.com/failstage/failstage";
 
-export function Brand() {
-	return (
-		<h1 className="brand">
-			<img src="/icon.svg" alt="" width="26" height="26" />
-			Failstage
-		</h1>
-	);
+export function Logo() {
+	return <img src="/icon.svg" alt="" width="28" height="28" />;
 }
 
 const NO_CONFIG: PublicConfig = { email: false, termsUrl: null, privacyUrl: null };
@@ -52,7 +47,10 @@ function Entrance({ children }: { children: ReactNode }) {
 	return (
 		<div className="entrance">
 			<main>
-				<Brand />
+				<h1 className="brand">
+					<Logo />
+					Failstage
+				</h1>
 				{children}
 			</main>
 			<Footer />

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import type { Experiment, Overview, Project } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
+import { ConfirmButton } from "./menu.tsx";
 import { duration, Empty, JourneyLine, percent, Results } from "./parts.tsx";
 
 export function UsageView({ overview }: { overview: Overview | null }) {
@@ -221,20 +222,20 @@ export function ProjectForm({
 					{project ? "Save changes" : "Create project"}
 				</button>
 				{project && (
-					<button
-						type="button"
+					<ConfirmButton
 						className="danger-quiet end"
-						onClick={() => {
-							if (confirm(`Delete ${project.name} and all its history? This can't be undone.`)) {
-								call(path, "DELETE").then(
-									() => onSaved(null),
-									(error_: unknown) => setError(errorText(error_)),
-								);
-							}
+						title={`Delete ${project.name}?`}
+						text="Its history and outage results are deleted too. This can't be undone."
+						action="Delete project"
+						onConfirm={() => {
+							call(path, "DELETE").then(
+								() => onSaved(null),
+								(error_: unknown) => setError(errorText(error_)),
+							);
 						}}
 					>
 						Delete project
-					</button>
+					</ConfirmButton>
 				)}
 				{message && <span role="status">{message}</span>}
 				{error && (
@@ -284,7 +285,7 @@ export function SetupView({
 					</button>
 					<span className="muted" role="status">
 						{online > 0
-							? `Working: ${online} ${online === 1 ? "session" : "sessions"} online.`
+							? `Connected: ${online} ${online === 1 ? "session" : "sessions"} online.`
 							: "Waiting for the first page to connect…"}
 					</span>
 				</div>

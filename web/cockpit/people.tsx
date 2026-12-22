@@ -9,6 +9,7 @@ import type {
 	Workspace,
 } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
+import { ConfirmButton } from "./menu.tsx";
 
 /** Loads a list, and runs changes that reload it afterwards. */
 function useList<T>(path: string) {
@@ -155,17 +156,17 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 							<td className="muted">{m.role === "owner" ? "Owner" : "Member"}</td>
 							<td className="num">
 								{isOwner && m.userId !== account.userId && (
-									<button
-										type="button"
+									<ConfirmButton
 										className="link"
-										onClick={() => {
-											if (confirm(`Remove ${m.email} from ${workspace.name}?`)) {
-												void change(() => call(`${base}/members/${m.userId}`, "DELETE"));
-											}
-										}}
+										title={`Remove ${m.email}?`}
+										text={`They lose access to ${workspace.name} right away. You can invite them again.`}
+										action="Remove"
+										onConfirm={() =>
+											void change(() => call(`${base}/members/${m.userId}`, "DELETE"))
+										}
 									>
 										Remove
-									</button>
+									</ConfirmButton>
 								)}
 							</td>
 						</tr>
@@ -271,21 +272,15 @@ function WorkspaceRow({
 										<button type="button" onClick={() => void save(!workspace.suspended)}>
 											{workspace.suspended ? "Lift suspension" : "Suspend"}
 										</button>
-										<button
-											type="button"
+										<ConfirmButton
 											className="danger-quiet end"
-											onClick={() => {
-												if (
-													confirm(
-														`Delete ${workspace.name}, with its projects and all their history? This can't be undone.`,
-													)
-												) {
-													void change(() => call(path, "DELETE"));
-												}
-											}}
+											title={`Delete ${workspace.name}?`}
+											text="Its projects and all their history are deleted too, and its people lose access. This can't be undone."
+											action="Delete workspace"
+											onConfirm={() => void change(() => call(path, "DELETE"))}
 										>
 											Delete workspace
-										</button>
+										</ConfirmButton>
 									</>
 								)}
 							</div>

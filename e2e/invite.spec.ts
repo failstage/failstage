@@ -9,11 +9,12 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	await admin.goto("/");
 	if (shots) {
 		await admin.getByLabel("Administrator access token").waitFor();
-		await admin.screenshot({ path: `${shots}/0-sign-in.png` });
+		await admin.screenshot({ path: `${shots}/0-sign-in.png`, animations: "disabled" });
 	}
 	await admin.getByLabel("Administrator access token").fill(TOKEN);
 	await admin.getByRole("button", { name: "Sign in", exact: true }).click();
-	await admin.getByRole("button", { name: "Admin" }).click();
+	await admin.getByRole("button", { name: "Account" }).click();
+	await admin.getByRole("link", { name: "Admin" }).click();
 	await admin.getByLabel("Email address to invite").fill(email);
 	await admin.getByRole("button", { name: "Send invitation" }).click();
 	const link = await admin.locator("pre code").innerText();
@@ -23,50 +24,70 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	await expect(customer.getByText(email)).toBeVisible();
 	expect(customer.url()).not.toContain("invite");
 	if (shots) {
-		await customer.screenshot({ path: `${shots}/6-accept.png` });
+		await customer.screenshot({ path: `${shots}/6-accept.png`, animations: "disabled" });
 	}
 	await customer.getByLabel("Workspace name").fill("Sam's shop");
 	await customer.getByRole("button", { name: "Accept invitation" }).click();
 
 	// The first thing to do is adding a site.
-	await expect(customer.getByRole("heading", { name: "New project" })).toBeVisible();
-	await expect(customer.getByRole("button", { name: "Admin" })).toHaveCount(0);
+	await expect(customer.getByRole("heading", { name: "New project", level: 2 })).toBeVisible();
 	await customer.getByLabel("Name", { exact: true }).fill("Staging");
 	await customer.getByLabel(/Allowed origins/).fill("https://staging.example.com");
 	await customer.getByRole("button", { name: "Create project" }).click();
 	await expect(customer.getByText("Add one line to your page")).toBeVisible();
-	await expect(customer.getByRole("button", { name: "Setup" })).toHaveAttribute(
+	await expect(customer.getByRole("link", { name: "Setup" })).toHaveAttribute(
 		"aria-current",
 		"page",
 	);
-	await expect(customer.getByLabel("Project").getByRole("option")).toHaveText([
-		"Staging",
-		"New project…",
-	]);
-	await customer.getByRole("button", { name: "Team" }).click();
+	await customer.getByRole("button", { name: "Project: Staging" }).click();
+	await expect(customer.locator(".pop a")).toHaveText(["Staging", "New project"]);
+	await customer.keyboard.press("Escape");
+	await expect(customer.locator(".pop")).toHaveCount(0);
+
+	// Pages have addresses, so Back, reloading and the logo all work.
+	await customer.getByRole("link", { name: "Usage" }).click();
+	await customer.getByRole("link", { name: "History" }).click();
+	await customer.goBack();
+	await expect(customer.getByText("No page visits yet")).toBeVisible();
+	await customer.reload();
+	await expect(customer.getByText("No page visits yet")).toBeVisible();
+	await customer.getByRole("link", { name: "Failstage, start page" }).click();
+	await expect(customer.getByText("Add one line to your page")).toBeVisible();
+	await customer.getByRole("button", { name: "Account" }).click();
+	await expect(customer.getByRole("link", { name: "Admin" })).toHaveCount(0);
+	await customer.getByRole("link", { name: "Team" }).click();
 	await expect(customer.getByText("People in Sam's shop")).toBeVisible();
 	await expect(customer.getByRole("row").filter({ hasText: email })).toContainText("Owner");
 	if (shots) {
-		await customer.screenshot({ path: `${shots}/7-team.png` });
+		await customer.screenshot({ path: `${shots}/7-team.png`, animations: "disabled" });
 	}
 
 	await admin.reload();
-	await admin.getByRole("button", { name: "Admin" }).click();
+	await admin.getByRole("button", { name: "Account" }).click();
+	await admin.getByRole("link", { name: "Admin" }).click();
 	const row = admin.getByRole("row").filter({ hasText: email });
 	await row.getByRole("button", { name: "Manage" }).click();
 	if (shots) {
-		await admin.screenshot({ path: `${shots}/8-admin.png`, fullPage: true });
+		await admin.screenshot({
+			path: `${shots}/8-admin.png`,
+			animations: "disabled",
+			fullPage: true,
+		});
 	}
 	await admin.getByRole("button", { name: `Create sign-in link for ${email}` }).click();
 	const signIn = await admin.locator("pre code").innerText();
+	await customer.getByRole("button", { name: "Account" }).click();
 	await customer.getByRole("button", { name: "Sign out" }).click();
 	await expect(customer.getByLabel("Administrator access token")).toBeVisible();
 	await customer.goto(signIn);
 	await customer.getByRole("button", { name: "Sign in", exact: true }).click();
 	await expect(customer.getByText("Add one line to your page")).toBeVisible();
 
-	admin.on("dialog", (dialog) => void dialog.accept());
 	await admin.getByRole("button", { name: "Delete workspace" }).click();
+	await admin.getByRole("button", { name: "Cancel" }).click();
+	await expect(row.first()).toBeVisible();
+	await admin.getByRole("button", { name: "Delete workspace" }).click();
+	await admin.getByRole("dialog").getByRole("button", { name: "Delete workspace" }).click();
 	await expect(row).toHaveCount(0);
 	await customer.reload();
 	await expect(customer.getByLabel("Administrator access token")).toBeVisible();

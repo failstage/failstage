@@ -6,13 +6,17 @@ const shots = process.env["SHOTS"];
 
 async function shoot(page: Page, name: string) {
 	if (shots) {
-		await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+		await page.screenshot({ path: `${shots}/${name}.png`, animations: "disabled", fullPage: true });
 		const size = page.viewportSize()!;
 		await page.setViewportSize({ width: 390, height: 800 });
 		await page.emulateMedia({ colorScheme: "dark" });
 		// Pictures of pages are redrawn at their new size.
 		await page.waitForTimeout(500);
-		await page.screenshot({ path: `${shots}/${name}-phone-dark.png`, fullPage: true });
+		await page.screenshot({
+			path: `${shots}/${name}-phone-dark.png`,
+			animations: "disabled",
+			fullPage: true,
+		});
 		await page.emulateMedia({ colorScheme: "light" });
 		await page.setViewportSize(size);
 	}
@@ -41,16 +45,14 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await cockpit.goto("/");
 	await cockpit.getByLabel("Administrator access token").fill(TOKEN);
 	await cockpit.getByRole("button", { name: "Sign in", exact: true }).click();
-	await expect(
-		cockpit.getByText(/Add one line to your page|What each page depends on/),
-	).toBeVisible();
+	await expect(cockpit.getByText(/Add one line to your page|What should fail\?/)).toBeVisible();
 
 	const chosen = await (await browser.newContext()).newPage();
 	const bystander = await (await browser.newContext()).newPage();
 	await shopAround(chosen);
 	await shopAround(bystander);
 
-	await cockpit.getByRole("button", { name: "Outages" }).click();
+	await cockpit.getByRole("link", { name: "Outages" }).click();
 	const code = await chosen.evaluate(() =>
 		sessionStorage.getItem("failstage:session")!.slice(0, 4).toUpperCase(),
 	);
@@ -59,6 +61,21 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await cockpit.getByRole("checkbox", { name: /profile/ }).check();
 	await cockpit.getByRole("checkbox", { name: new RegExp(code) }).check();
 	await expect(cockpit.getByText("What should happen")).toBeVisible();
+	// The dropdown can be used with the keyboard alone.
+	const how = cockpit.getByRole("combobox", { name: /How it fails/ });
+	await how.press("Enter");
+	await shoot(cockpit, "1-dropdown");
+	await how.press("ArrowDown");
+	await how.press("Enter");
+	await expect(how).toHaveText("Returns an error");
+	await how.press("u");
+	await how.press("Enter");
+	await expect(how).toHaveText("Unreachable");
+	if (shots) {
+		await cockpit.getByRole("button", { name: /^Project/ }).click();
+		await shoot(cockpit, "1-projects");
+		await cockpit.keyboard.press("Escape");
+	}
 	await shoot(cockpit, "1-predict");
 	await cockpit.getByRole("button", { name: "Start outage" }).click();
 	await expect(cockpit.getByRole("button", { name: "Stop outage" })).toBeVisible();
@@ -98,17 +115,17 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await chosen.reload();
 	await expect(chosen.getByText("Picked for you")).toBeVisible();
 
-	await cockpit.getByRole("button", { name: "History" }).click();
+	await cockpit.getByRole("link", { name: "History" }).click();
 	await expect(cockpit.getByRole("heading", { name: "Finished outages" })).toBeVisible({
 		timeout: 15_000,
 	});
 	await expect(cockpit.getByRole("cell", { name: "Resilient" })).toBeVisible();
 	await shoot(cockpit, "3-history");
-	await cockpit.getByRole("button", { name: "Usage" }).click();
+	await cockpit.getByRole("link", { name: "Usage" }).click();
 	// The shop redirects from /demo as it starts. That isn't a page visit.
 	await expect(cockpit.getByRole("cell", { name: "/demo", exact: true })).toHaveCount(0);
 	await shoot(cockpit, "4-usage");
-	await cockpit.getByRole("button", { name: "Setup" }).click();
+	await cockpit.getByRole("link", { name: "Setup" }).click();
 	await shoot(cockpit, "5-setup");
 });
 

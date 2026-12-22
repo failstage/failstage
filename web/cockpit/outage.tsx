@@ -13,6 +13,8 @@ import type {
 } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import type { FeedItem, ProjectState } from "./live.ts";
+import { Choice, Segments } from "./menu.tsx";
+import type { Option } from "./menu.tsx";
 import {
 	describeFault,
 	describeTargets,
@@ -48,8 +50,8 @@ function DependencyMatrix({
 				<thead>
 					<tr>
 						<th>Endpoint</th>
-						<th>Worst case</th>
-						<th>Last test</th>
+						<th title="Page visits out of 100 that could break">At risk</th>
+						<th title="Page visits out of 100 that broke in the last test">Last test</th>
 						{columns.map((r) => (
 							<th key={r.route} className="route mono" title={`${percent(r.traffic)} of visits`}>
 								<Route path={r.route} />
@@ -135,16 +137,10 @@ function PredictionView({ prediction }: { prediction: Prediction }) {
 				<h2>What should happen</h2>
 				<span className="muted">Based on {prediction.visits} recorded page visits</span>
 			</header>
-			<div className="row" style={{ gap: 24 }}>
-				<div>
-					<div className="score">{prediction.score}</div>
-					<div className="muted">Predicted blast radius</div>
-				</div>
-				<p className="muted" style={{ flex: 1, minWidth: 220 }}>
-					The share of page visits, out of 100, that this outage could break. Pages without an
-					earlier test count as broken.
-				</p>
-			</div>
+			<p className="muted">
+				The number is the share of page visits, out of 100, that this outage could break. Pages
+				without an earlier test count as broken.
+			</p>
 			{affected.length === 0 ? (
 				<p>No recorded page visit used these endpoints.</p>
 			) : (
@@ -224,26 +220,46 @@ function Running({ projectId, experiment }: { projectId: string; experiment: Exp
 	);
 }
 
-const FAULTS: Array<[FaultType, string]> = [
-	["down", "Unreachable"],
-	["http", "Returns an error"],
-	["latency", "Responds slowly"],
-	["hang", "Never responds"],
-	["empty", "Returns nothing"],
-	["malformed", "Returns broken JSON"],
-	["partial", "Returns incomplete data"],
+const FAULTS: Array<Option<FaultType>> = [
+	{ value: "down", name: "Unreachable", note: "The connection fails" },
+	{ value: "http", name: "Returns an error", note: "Such as HTTP 503" },
+	{ value: "latency", name: "Responds slowly", note: "Adds a delay to each response" },
+	{ value: "hang", name: "Never responds", note: "Requests keep waiting" },
+	{ value: "empty", name: "Returns nothing", note: "An empty response" },
+	{ value: "malformed", name: "Returns broken JSON", note: "The response is cut off" },
+	{ value: "partial", name: "Returns incomplete data", note: "Some of the data is missing" },
 ];
+const STATUSES = [500, 502, 503, 504, 429, 401, 403, 404].map((value) => ({
+	value,
+	name: `HTTP ${value}`,
+}));
+const DELAYS = [1000, 3000, 5000, 10_000, 30_000].map((value) => ({
+	value,
+	name: `${value / 1000} ${value === 1000 ? "second" : "seconds"}`,
+}));
+const SHARES = [1, 0.5, 0.25, 0.1].map((value) => ({
+	value,
+	name: value === 1 ? "All of them" : percent(value),
+}));
+const TIMES = [30, 60, 120, 300, 900].map((value) => ({
+	value,
+	name: value < 60 ? `${value} s` : `${value / 60} min`,
+}));
 
 function Launch({
 	projectId,
 	targets,
 	sessions,
+	prediction,
 	blocked,
+	onClear,
 }: {
 	projectId: string;
 	targets: Array<Target>;
 	sessions: Array<LiveSession>;
+	prediction: Prediction | null;
 	blocked: boolean;
+	onClear: () => void;
 }) {
 	const [picked, setPicked] = useState<Set<string>>(new Set());
 	const [fault, setFault] = useState<Fault>({
@@ -262,9 +278,9 @@ function Launch({
 	if (blocked) {
 		hint = "An outage is already running.";
 	} else if (targets.length === 0) {
-		hint = "Choose an endpoint in the table.";
+		hint = "Choose what should fail first.";
 	} else if (active.length === 0) {
-		hint = "Choose at least one session.";
+		hint = "Choose who sees it.";
 	}
 
 	async function start() {
@@ -287,7 +303,54 @@ function Launch({
 
 	return (
 		<section className="panel" aria-label="Start an outage">
-			<h2>Sessions online</h2>
+			<header>
+				<h2>Your outage</h2>
+				{targets.length > 0 && (
+					<button type="button" className="link" onClick={onClear}>
+						Clear
+					</button>
+				)}
+			</header>
+			{targets.length === 0 ? (
+				<p className="muted">Nothing chosen yet. Tick what should fail in the table.</p>
+			) : (
+				<ul className="targets mono">
+					{targets.map((t) => (
+						<li key={targetKey(t)}>
+							<span className="muted">{t.method}</span> {t.path}
+						</li>
+					))}
+				</ul>
+			)}
+			<Choice
+				label="How it fails"
+				value={fault.type}
+				options={FAULTS}
+				onChange={(type) => setFault({ ...fault, type })}
+			/>
+			{fault.type === "http" && (
+				<Choice
+					label="Status code"
+					value={fault.status}
+					options={STATUSES}
+					onChange={(status) => setFault({ ...fault, status })}
+				/>
+			)}
+			{fault.type === "latency" && (
+				<Choice
+					label="Added delay"
+					value={fault.latencyMs}
+					options={DELAYS}
+					onChange={(latencyMs) => setFault({ ...fault, latencyMs })}
+				/>
+			)}
+			<Choice
+				label="Requests affected"
+				value={fault.probability}
+				options={SHARES}
+				onChange={(probability) => setFault({ ...fault, probability })}
+			/>
+			<h3>Who sees it</h3>
 			{sessions.length === 0 ? (
 				<p className="muted">
 					Nobody has a page open right now. Open your app in another tab to see it here.
@@ -331,77 +394,26 @@ function Launch({
 					))}
 				</div>
 			)}
-			<h2>Failure</h2>
-			<label className="field">
-				<span>The service</span>
-				<select
-					value={fault.type}
-					onChange={(e) => setFault({ ...fault, type: e.target.value as FaultType })}
-				>
-					{FAULTS.map(([type, name]) => (
-						<option key={type} value={type}>
-							{name}
-						</option>
-					))}
-				</select>
-			</label>
-			{fault.type === "http" && (
-				<label className="field">
-					<span>Status code</span>
-					<select
-						value={fault.status}
-						onChange={(e) => setFault({ ...fault, status: Number(e.target.value) })}
-					>
-						{[500, 502, 503, 504, 429, 401, 403, 404].map((status) => (
-							<option key={status}>{status}</option>
-						))}
-					</select>
-				</label>
-			)}
-			{fault.type === "latency" && (
-				<label className="field">
-					<span>Added delay</span>
-					<select
-						value={fault.latencyMs}
-						onChange={(e) => setFault({ ...fault, latencyMs: Number(e.target.value) })}
-					>
-						{[1000, 3000, 5000, 10_000, 30_000].map((ms) => (
-							<option key={ms} value={ms}>
-								{ms / 1000} seconds
-							</option>
-						))}
-					</select>
-				</label>
-			)}
-			<label className="field">
-				<span>Requests affected</span>
-				<select
-					value={fault.probability}
-					onChange={(e) => setFault({ ...fault, probability: Number(e.target.value) })}
-				>
-					{[1, 0.5, 0.25, 0.1].map((p) => (
-						<option key={p} value={p}>
-							{p === 1 ? "All" : percent(p)}
-						</option>
-					))}
-				</select>
-			</label>
-			<label className="field">
-				<span>Stops by itself after</span>
-				<select value={durationSec} onChange={(e) => setDurationSec(Number(e.target.value))}>
-					{[30, 60, 120, 300, 900].map((s) => (
-						<option key={s} value={s}>
-							{s < 60 ? `${s} seconds` : `${s / 60} ${s === 60 ? "minute" : "minutes"}`}
-						</option>
-					))}
-				</select>
-			</label>
+			<Segments
+				label="Stops by itself after"
+				value={durationSec}
+				options={TIMES}
+				onChange={setDurationSec}
+			/>
 			<label className="check">
 				<input type="checkbox" checked={reload} onChange={() => setReload(!reload)} />
 				Reload the pages when it starts
 			</label>
+			{prediction && (
+				<div className="forecast">
+					<span className="score">{prediction.score}</span>
+					<span className="muted">of 100 page visits could break</span>
+				</div>
+			)}
 			<button type="button" className="danger" disabled={hint !== "" || busy} onClick={start}>
 				Start outage
+				{active.length > 0 &&
+					` in ${active.length} ${active.length === 1 ? "session" : "sessions"}`}
 			</button>
 			{hint && <p className="muted">{hint}</p>}
 			{error && (
@@ -489,9 +501,9 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 				))}
 				<section className="panel" aria-label="Endpoints">
 					<header>
-						<h2>What each page depends on</h2>
+						<h2>What should fail?</h2>
 						<span className="muted">
-							Share of page visits that call each endpoint, last 30 days
+							How many visits to each page call these endpoints, last 30 days
 						</span>
 					</header>
 					{overview.endpoints.length === 0 ? (
@@ -534,6 +546,8 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 					projectId={projectId}
 					targets={targets}
 					sessions={sessions}
+					prediction={targets.length > 0 ? prediction : null}
+					onClear={() => setChosen(new Set())}
 					blocked={running.some((e) => e.status === "running")}
 				/>
 				<Feed feed={feed} />
