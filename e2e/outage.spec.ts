@@ -31,8 +31,8 @@ async function shopAround(page: Page) {
 test("learns usage, then breaks one session from the cockpit", async ({ browser }) => {
 	const cockpit = await (await browser.newContext()).newPage();
 	await cockpit.goto("/");
-	await cockpit.getByLabel("Access token").fill(TOKEN);
-	await cockpit.getByRole("button", { name: "Sign in" }).click();
+	await cockpit.getByLabel("Administrator access token").fill(TOKEN);
+	await cockpit.getByRole("button", { name: "Sign in", exact: true }).click();
 	await expect(
 		cockpit.getByText(/Add one line to your page|What each page depends on/),
 	).toBeVisible();

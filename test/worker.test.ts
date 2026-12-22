@@ -4,6 +4,7 @@ import type { Experiment, Project, SdkCommand, TelemetryEvent } from "../src/sha
 
 const BASE = "https://cockpit.test";
 const SITE = "https://staging.test";
+const PROJECTS = "/api/workspaces/main/projects";
 let cookie = "";
 
 function request(
@@ -52,19 +53,18 @@ function inbox(socket: WebSocket) {
 }
 
 beforeAll(async () => {
-	const response = await request("/api/login", "POST", { token: env.ADMIN_TOKEN });
+	const response = await request("/api/auth/admin", "POST", { token: env.ADMIN_TOKEN });
 	expect(response.status).toBe(200);
 	cookie = response.headers.get("set-cookie")!.split(";")[0]!;
 });
 
 describe("access", () => {
 	it("needs a valid sign-in", async () => {
-		expect((await request("/api/projects", "GET", undefined, { cookie: "" })).status).toBe(401);
-		expect(
-			(await request("/api/projects", "GET", undefined, { cookie: "failstage=9999999999.00" }))
-				.status,
-		).toBe(401);
-		expect((await request("/api/login", "POST", { token: "wrong" })).status).toBe(401);
+		expect((await request("/api/me", "GET", undefined, { cookie: "" })).status).toBe(401);
+		expect((await request("/api/me", "GET", undefined, { cookie: "failstage=00" })).status).toBe(
+			401,
+		);
+		expect((await request("/api/auth/admin", "POST", { token: "wrong" })).status).toBe(401);
 	});
 	it("rejects changes from other sites", async () => {
 		const response = await request(
@@ -76,7 +76,7 @@ describe("access", () => {
 		expect(response.status).toBe(403);
 	});
 	it("works behind a proxy that handles HTTPS", async () => {
-		const response = await exports.default.fetch("http://cockpit.test/api/login", {
+		const response = await exports.default.fetch("http://cockpit.test/api/auth/admin", {
 			method: "POST",
 			headers: { origin: BASE, "x-forwarded-proto": "https" },
 			body: JSON.stringify({ token: env.ADMIN_TOKEN }),
@@ -86,7 +86,7 @@ describe("access", () => {
 	});
 	it("accepts the script only on allowed origins", async () => {
 		const project = await (
-			await request("/api/projects", "POST", { name: "Access", origins: [SITE] })
+			await request(PROJECTS, "POST", { name: "Access", origins: [SITE] })
 		).json<Project>();
 		expect((await connect(project.key)).status).toBe(101);
 		expect((await connect(project.key, "https://production.test")).status).toBe(403);
@@ -97,7 +97,7 @@ describe("access", () => {
 describe("outages", () => {
 	it("learns, predicts, breaks only the chosen session, and stops", async () => {
 		const project = await (
-			await request("/api/projects", "POST", { name: "Shop", origins: [SITE] })
+			await request(PROJECTS, "POST", { name: "Shop", origins: [SITE] })
 		).json<Project>();
 		const api = `/api/projects/${project.id}`;
 		const target = { method: "GET", origin: "https://api.test", path: "/picks" };
@@ -188,7 +188,7 @@ describe("outages", () => {
 	});
 	it("refuses sessions that aren't connected", async () => {
 		const project = await (
-			await request("/api/projects", "POST", { name: "Empty", origins: [SITE] })
+			await request(PROJECTS, "POST", { name: "Empty", origins: [SITE] })
 		).json<Project>();
 		const response = await request(`/api/projects/${project.id}/experiments`, "POST", {
 			name: "x",

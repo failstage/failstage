@@ -7,6 +7,9 @@ declare const process: { env: Record<string, string | undefined> };
 /** Your own domain, such as app.example.com. Without it, workers.dev is used. */
 const domain = process.env["FAILSTAGE_DOMAIN"];
 
+/** Where emails come from, such as hello@example.com. Without it, none are sent. */
+const emailFrom = process.env["FAILSTAGE_EMAIL_FROM"];
+
 export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "failstage",
@@ -21,10 +24,16 @@ export default defineConfig(({ mode }) => ({
 			issues: { enabled: true },
 		},
 		env: {
-			/** Signs people in to the cockpit. At least 16 characters. */
+			/** Signs the administrator in. At least 16 characters. */
 			ADMIN_TOKEN: bindings.secret(),
 			/** The sample shop is available only while developing. */
 			DEMO: bindings.text(mode === "development" || mode === "test" ? "on" : "off"),
+			...(emailFrom
+				? {
+						EMAIL: bindings.sendEmail({ allowedSenderAddresses: [emailFrom] }),
+						EMAIL_FROM: bindings.text(emailFrom),
+					}
+				: null),
 		},
 		exports: {
 			ProjectRoom: exports.durableObject({ storage: "sqlite" }),

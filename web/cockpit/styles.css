@@ -382,3 +382,22 @@ pre {
 	max-width: 360px;
 	margin: 18vh auto 0;
 }
+
+.below {
+	text-align: center;
+	margin-top: 14px;
+}
+.alert {
+	display: flex;
+	gap: 14px;
+	align-items: center;
+	justify-content: center;
+	padding: 8px 20px;
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+}
+.limits {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+	gap: 12px;
+}

@@ -178,10 +178,14 @@ export function HistoryView({
 
 export function ProjectForm({
 	project,
+	path,
 	onSaved,
 }: {
+	/** Null to create one. */
 	project: Project | null;
-	onSaved: (project: Project) => void;
+	path: string;
+	/** Gets null after the project was deleted. */
+	onSaved: (project: Project | null) => void;
 }) {
 	const [name, setName] = useState(project?.name ?? "");
 	const [origins, setOrigins] = useState(project?.origins.join(", ") ?? "");
@@ -193,9 +197,7 @@ export function ProjectForm({
 		setMessage("");
 		const body = { name, origins: origins.split(/[\s,]+/).filter(Boolean) };
 		try {
-			const saved = project
-				? await call<Project>(`/projects/${project.id}`, "PUT", body)
-				: await call<Project>("/projects", "POST", body);
+			const saved = await call<Project>(path, project ? "PUT" : "POST", body);
 			setMessage("Saved.");
 			onSaved(saved);
 		} catch (error_) {
@@ -223,6 +225,21 @@ export function ProjectForm({
 				<button type="submit" className="primary">
 					{project ? "Save changes" : "Create project"}
 				</button>
+				{project && (
+					<button
+						type="button"
+						onClick={() => {
+							if (confirm(`Delete ${project.name} and all its history? This can't be undone.`)) {
+								call(path, "DELETE").then(
+									() => onSaved(null),
+									(error_: unknown) => setError(errorText(error_)),
+								);
+							}
+						}}
+					>
+						Delete project
+					</button>
+				)}
 				{message && <span role="status">{message}</span>}
 				{error && (
 					<span className="error" role="alert">
@@ -241,7 +258,7 @@ export function SetupView({
 }: {
 	project: Project;
 	online: number;
-	onSaved: (project: Project) => void;
+	onSaved: () => void;
 }) {
 	const [copied, setCopied] = useState(false);
 	const snippet = `<script src="${location.origin}/sdk.js" data-key="${project.key}"></script>`;
@@ -295,7 +312,12 @@ export function SetupView({
 					<code>{'data-routes="/products/:slug, /blog/:slug"'}</code>.
 				</p>
 			</section>
-			<ProjectForm key={project.id} project={project} onSaved={onSaved} />
+			<ProjectForm
+				key={project.id}
+				project={project}
+				path={`/projects/${project.id}`}
+				onSaved={onSaved}
+			/>
 		</div>
 	);
 }

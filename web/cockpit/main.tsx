@@ -1,149 +1,197 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { Project } from "../../src/shared/protocol.ts";
+import type { Account, Project, Workspace } from "../../src/shared/protocol.ts";
 import { ApiError, call, errorText } from "./api.ts";
 import { useProject } from "./live.ts";
 import { OutageView } from "./outage.tsx";
+import { AdminView, TeamView } from "./people.tsx";
+import { OpenLink, SignIn, SourceLink, takeLink } from "./sign-in.tsx";
 import { HistoryView, ProjectForm, SetupView, UsageView } from "./views.tsx";
 import "./styles.css";
 
-/** AGPL asks for this link. If you change Failstage, point it at your version. */
-const SOURCE_URL = "https://github.com/failstage/failstage";
+type Page = "Outages" | "Usage" | "History" | "Setup" | "Team" | "Admin";
+const PROJECT_PAGES: Array<Page> = ["Outages", "Usage", "History", "Setup"];
 
-function SourceLink() {
-	return (
-		<a className="muted" href={SOURCE_URL} target="_blank" rel="noreferrer">
-			Source code
-		</a>
-	);
-}
-
-function SignIn({ onDone }: { onDone: () => void }) {
-	const [token, setToken] = useState("");
-	const [error, setError] = useState("");
-	async function submit(event: FormEvent) {
-		event.preventDefault();
-		try {
-			await call("/login", "POST", { token });
-			onDone();
-		} catch (error_) {
-			setError(errorText(error_));
-		}
-	}
-	return (
-		<form className="panel signin" onSubmit={submit}>
-			<h1>Failstage</h1>
-			<label className="field">
-				<span>Access token</span>
-				<input
-					type="password"
-					autoComplete="current-password"
-					required
-					value={token}
-					onChange={(e) => setToken(e.target.value)}
-				/>
-			</label>
-			<button type="submit" className="primary">
-				Sign in
-			</button>
-			{error && (
-				<p className="error" role="alert">
-					{error}
-				</p>
-			)}
-			<SourceLink />
-		</form>
-	);
-}
-
-const TABS = ["Outages", "Usage", "History", "Setup"] as const;
-type Tab = (typeof TABS)[number];
-
-function Workspace({
+function ProjectPages({
 	project,
-	projects,
-	onSelect,
-	onSaved,
+	page: chosen,
+	header,
+	onChanged,
 }: {
 	project: Project;
-	projects: Array<Project>;
-	onSelect: (id: string) => void;
-	onSaved: (project: Project) => void;
+	/** Null until someone chooses, so that a new project can open on Setup. */
+	page: Page | null;
+	header: (current: Page) => ReactNode;
+	onChanged: () => void;
 }) {
 	const state = useProject(project.id);
-	const [picked, setPicked] = useState<Tab | null>(null);
-	// A project without data starts with the instructions for getting some.
 	const isNew = state.overview?.visits === 0;
-	const tab = picked ?? (isNew ? "Setup" : "Outages");
-	const live = state.running.filter((e) => e.status === "running");
+	const page = chosen ?? (isNew ? "Setup" : "Outages");
+	const live = state.running.some((e) => e.status === "running");
 	return (
 		<>
-			<header className="top">
-				<h1>Failstage</h1>
-				<select aria-label="Project" value={project.id} onChange={(e) => onSelect(e.target.value)}>
-					{projects.map((p) => (
-						<option key={p.id} value={p.id}>
-							{p.name}
-						</option>
-					))}
-					<option value="new">New project…</option>
-				</select>
-				<nav>
-					{TABS.map((name) => (
-						<button
-							key={name}
-							type="button"
-							aria-current={tab === name ? "page" : undefined}
-							onClick={() => setPicked(name)}
-						>
-							{name}
-						</button>
-					))}
-				</nav>
-				<SourceLink />
-				{!state.connected && (
-					<span className="error" role="status">
-						Reconnecting…
-					</span>
-				)}
-				{live.length > 0 && (
-					<button
-						type="button"
-						className="danger"
-						onClick={() => {
-							// If this fails, outages still end on their own timer.
-							call(`/projects/${project.id}/stop`, "POST", {}).catch(() => {});
-						}}
-					>
-						Stop everything
-					</button>
-				)}
-			</header>
+			{header(page)}
+			{(live || !state.connected) && (
+				<div className="alert">
+					{!state.connected && <span role="status">Reconnecting…</span>}
+					{live && (
+						<>
+							<span>An outage is running.</span>
+							<button
+								type="button"
+								className="danger"
+								onClick={() => {
+									// If this fails, outages still end on their own timer.
+									call(`/projects/${project.id}/stop`, "POST", {}).catch(() => {});
+								}}
+							>
+								Stop everything
+							</button>
+						</>
+					)}
+				</div>
+			)}
+			{(state.overview?.dropped ?? 0) > 0 && (
+				<div className="alert">
+					This project reached its daily limit, so new activity isn&apos;t recorded until tomorrow
+					(UTC).
+				</div>
+			)}
 			<main>
-				{tab === "Outages" && <OutageView projectId={project.id} state={state} />}
-				{tab === "Usage" && <UsageView overview={state.overview} />}
-				{tab === "History" && <HistoryView projectId={project.id} history={state.history} />}
-				{tab === "Setup" && (
-					<SetupView project={project} online={state.sessions.length} onSaved={onSaved} />
+				{page === "Outages" && <OutageView projectId={project.id} state={state} />}
+				{page === "Usage" && <UsageView overview={state.overview} />}
+				{page === "History" && <HistoryView projectId={project.id} history={state.history} />}
+				{page === "Setup" && (
+					<SetupView project={project} online={state.sessions.length} onSaved={onChanged} />
 				)}
 			</main>
 		</>
 	);
 }
 
+function Shell({ account, reload }: { account: Account; reload: () => Promise<void> }) {
+	const usable = account.workspaces.filter((w) => !w.suspended);
+	const [selected, setSelected] = useState("");
+	const [page, setPage] = useState<Page | null>(null);
+	const newIn = usable.find((w) => selected === `new:${w.id}`);
+	const owner = (id: string) => usable.find((w) => w.projects.some((p) => p.id === id));
+	const workspace: Workspace | undefined =
+		newIn ?? owner(selected) ?? usable.find((w) => w.projects.length > 0) ?? usable[0];
+	const project = newIn
+		? undefined
+		: (workspace?.projects.find((p) => p.id === selected) ?? workspace?.projects[0]);
+	const pages: Array<Page> = [
+		...(project ? PROJECT_PAGES : []),
+		...(workspace ? (["Team"] as const) : []),
+		...(account.isAdmin ? (["Admin"] as const) : []),
+	];
+	const elsewhere = page === "Team" || page === "Admin";
+	const header = (current: Page | null) => (
+		<header className="top">
+			<h1>Failstage</h1>
+			{workspace && (
+				<select
+					aria-label="Project"
+					value={project?.id ?? `new:${workspace.id}`}
+					onChange={(e) => {
+						setSelected(e.target.value);
+						setPage(null);
+					}}
+				>
+					{usable.map((w) => (
+						<optgroup key={w.id} label={w.name}>
+							{w.projects.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.name}
+								</option>
+							))}
+							<option value={`new:${w.id}`}>New project…</option>
+						</optgroup>
+					))}
+				</select>
+			)}
+			<nav>
+				{pages.map((name) => (
+					<button
+						key={name}
+						type="button"
+						aria-current={current === name ? "page" : undefined}
+						onClick={() => setPage(name)}
+					>
+						{name}
+					</button>
+				))}
+			</nav>
+			<SourceLink />
+			<span className="muted">{account.email || "Administrator"}</span>
+			<button
+				type="button"
+				onClick={() => {
+					call("/auth/logout", "POST", {}).then(reload, reload);
+				}}
+			>
+				Sign out
+			</button>
+		</header>
+	);
+
+	return (
+		<>
+			{!project || elsewhere ? header(page) : null}
+			{page === "Admin" && (
+				<main>
+					<AdminView />
+				</main>
+			)}
+			{page === "Team" && workspace && (
+				<main>
+					<TeamView key={workspace.id} workspace={workspace} account={account} />
+				</main>
+			)}
+			{!elsewhere && project && (
+				<ProjectPages
+					key={project.id}
+					project={project}
+					page={page}
+					header={header}
+					onChanged={() => void reload()}
+				/>
+			)}
+			{!elsewhere && !project && workspace && (
+				<main className="narrow">
+					<ProjectForm
+						project={null}
+						path={`/workspaces/${workspace.id}/projects`}
+						onSaved={(created) => {
+							void reload().then(() => created && setSelected(created.id));
+						}}
+					/>
+				</main>
+			)}
+			{!workspace && page !== "Admin" && (
+				<main className="narrow">
+					<p>
+						{account.workspaces.length > 0
+							? "This workspace is suspended. Contact the person who invited you."
+							: "You're not in a workspace any more. Ask for a new invitation."}
+					</p>
+				</main>
+			)}
+		</>
+	);
+}
+
 function App() {
-	const [projects, setProjects] = useState<Array<Project> | null>(null);
-	const [signedOut, setSignedOut] = useState(false);
-	const [selected, setSelected] = useState<string | null>(null);
+	const [link, setLink] = useState(takeLink);
+	const [account, setAccount] = useState<Account | "signed-out" | null>(null);
 	const [error, setError] = useState("");
 	const load = useCallback(async () => {
 		try {
-			setProjects(await call<Array<Project>>("/projects"));
-			setSignedOut(false);
+			setAccount(await call<Account>("/me"));
 		} catch (error_) {
 			if (error_ instanceof ApiError && error_.status === 401) {
-				setSignedOut(true);
+				setAccount("signed-out");
 			} else {
 				setError(errorText(error_));
 			}
@@ -152,10 +200,28 @@ function App() {
 	useEffect(() => {
 		// eslint-disable-next-line react/set-state-in-effect -- State changes only after the request.
 		void load();
+		// A link can also be opened in a tab that already shows Failstage.
+		const onHash = () => {
+			const opened = takeLink();
+			if (opened) {
+				setLink(opened);
+			}
+		};
+		addEventListener("hashchange", onHash);
+		return () => removeEventListener("hashchange", onHash);
 	}, [load]);
 
-	if (signedOut) {
-		return <SignIn onDone={load} />;
+	if (link) {
+		return (
+			<OpenLink
+				key={link.token}
+				link={link}
+				onDone={() => {
+					setLink(null);
+					void load();
+				}}
+			/>
+		);
 	}
 	if (error) {
 		return (
@@ -164,34 +230,13 @@ function App() {
 			</main>
 		);
 	}
-	if (!projects) {
+	if (account === null) {
 		return null;
 	}
-	const saved = (project: Project) => {
-		setSelected(project.id);
-		void load();
-	};
-	const project = projects.find((p) => p.id === selected) ?? projects[0];
-	if (!project || selected === "new") {
-		return (
-			<main className="narrow stack">
-				<ProjectForm project={null} onSaved={saved} />
-				{project && (
-					<button type="button" className="link" onClick={() => setSelected(null)}>
-						Back to {project.name}
-					</button>
-				)}
-			</main>
-		);
-	}
-	return (
-		<Workspace
-			key={project.id}
-			project={project}
-			projects={projects}
-			onSelect={setSelected}
-			onSaved={saved}
-		/>
+	return account === "signed-out" ? (
+		<SignIn onDone={() => void load()} />
+	) : (
+		<Shell key={account.userId} account={account} reload={load} />
 	);
 }
 

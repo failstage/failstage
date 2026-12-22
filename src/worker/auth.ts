@@ -1,57 +1,42 @@
 const COOKIE = "failstage";
-const LIFETIME = 12 * 3600;
+export const SESSION_DAYS = 30;
 const encoder = new TextEncoder();
 
+function toHex(bytes: ArrayBuffer | Uint8Array): string {
+	return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function newToken(): string {
+	return toHex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/** Only hashes are stored, so a leaked database contains no usable links. */
+export async function hashToken(token: string): Promise<string> {
+	return toHex(await crypto.subtle.digest("SHA-256", encoder.encode(token)));
+}
+
 /** Compares in constant time, so timing reveals nothing about the secret. */
-async function equal(a: string, b: string): Promise<boolean> {
+export async function isAdminToken(token: string, secret: string): Promise<boolean> {
 	const [x, y] = await Promise.all([
-		crypto.subtle.digest("SHA-256", encoder.encode(a)),
-		crypto.subtle.digest("SHA-256", encoder.encode(b)),
+		crypto.subtle.digest("SHA-256", encoder.encode(token)),
+		crypto.subtle.digest("SHA-256", encoder.encode(secret)),
 	]);
-	return crypto.subtle.timingSafeEqual(x, y);
-}
-
-async function sign(secret: string, value: string): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		"raw",
-		encoder.encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
-	return [...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Returns a session cookie, or null if the token is wrong. */
-export async function signIn(
-	request: Request,
-	token: string,
-	secret: string,
-): Promise<string | null> {
 	// Without a strong secret, nobody gets in.
-	if (secret.length < 16 || !(await equal(token, secret))) {
-		return null;
-	}
-	const expires = String(Math.floor(Date.now() / 1000) + LIFETIME);
+	return secret.length >= 16 && crypto.subtle.timingSafeEqual(x, y);
+}
+
+export function sessionCookie(request: Request, token: string): string {
 	const https =
 		new URL(request.url).protocol === "https:" ||
 		request.headers.get("x-forwarded-proto") === "https";
-	const secure = https ? "; Secure" : "";
-	const value = `${expires}.${await sign(secret, expires)}`;
-	return `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${LIFETIME}${secure}`;
+	const age = token ? SESSION_DAYS * 86_400 : 0;
+	return `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${https ? "; Secure" : ""}`;
 }
 
-export async function isSignedIn(request: Request, secret: string): Promise<boolean> {
-	if (secret.length < 16) {
-		return false;
-	}
-	const cookie = (request.headers.get("cookie") ?? "")
+export async function readSession(request: Request): Promise<string | null> {
+	const token = (request.headers.get("cookie") ?? "")
 		.split(/;\s*/)
-		.find((entry) => entry.startsWith(`${COOKIE}=`));
-	const [expires, signature] = cookie?.slice(COOKIE.length + 1).split(".") ?? [];
-	if (!expires || !signature || Number(expires) < Date.now() / 1000) {
-		return false;
-	}
-	return equal(signature, await sign(secret, expires));
+		.find((entry) => entry.startsWith(`${COOKIE}=`))
+		?.slice(COOKIE.length + 1);
+	return token ? hashToken(token) : null;
 }

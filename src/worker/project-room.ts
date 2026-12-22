@@ -29,7 +29,9 @@ const SETTLING = 4000;
 const MAX_SOCKETS = 1000;
 
 /** Survives hibernation, unlike fields of the class. */
-type Attachment = { role: "cockpit" } | { role: "sdk"; session: LiveSession | null };
+type Attachment =
+	| { role: "cockpit" }
+	| { role: "sdk"; session: LiveSession | null; maxEvents: number | null };
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -102,13 +104,17 @@ export class ProjectRoom extends DurableObject<Env> {
 				width INTEGER NOT NULL, height INTEGER NOT NULL,
 				PRIMARY KEY (exp, route, phase)
 			);
+			CREATE TABLE IF NOT EXISTS usage (
+				day INTEGER PRIMARY KEY, events INTEGER NOT NULL, dropped INTEGER NOT NULL
+			);
 		`);
 	}
 
 	// --- Connections --------------------------------------------------------
 
 	override fetch(request: Request): Response {
-		const role = new URL(request.url).searchParams.get("role");
+		const { searchParams } = new URL(request.url);
+		const role = searchParams.get("role");
 		if (role === "sdk" && this.ctx.getWebSockets("sdk").length >= MAX_SOCKETS) {
 			return new Response("Too many sessions", { status: 429 });
 		}
@@ -120,7 +126,9 @@ export class ProjectRoom extends DurableObject<Env> {
 			this.sendTo(server, { type: "experiments", running: this.running() });
 		} else {
 			this.ctx.acceptWebSocket(server, ["sdk"]);
-			server.serializeAttachment({ role: "sdk", session: null } satisfies Attachment);
+			const limit = searchParams.get("events");
+			const maxEvents = limit === null ? null : Number(limit);
+			server.serializeAttachment({ role: "sdk", session: null, maxEvents } satisfies Attachment);
 		}
 		return new Response(null, { status: 101, webSocket: client });
 	}
@@ -147,7 +155,7 @@ export class ProjectRoom extends DurableObject<Env> {
 				label: message.label,
 				connectedAt: Date.now(),
 			};
-			ws.serializeAttachment({ role: "sdk", session } satisfies Attachment);
+			ws.serializeAttachment({ ...attachment, session } satisfies Attachment);
 			this.sendFaults(ws, session.sessionId, false);
 			this.broadcast({ type: "sessions", sessions: this.sessions() });
 			return;
@@ -161,10 +169,13 @@ export class ProjectRoom extends DurableObject<Env> {
 			this.broadcast({ type: "experiments", running: this.running() });
 			return;
 		}
+		if (!this.withinDailyLimit(message.events.length, attachment.maxEvents)) {
+			return;
+		}
 		this.saveEvents(session.sessionId, message.events);
 		if (message.route !== session.route) {
 			const moved = { ...session, route: message.route };
-			ws.serializeAttachment({ role: "sdk", session: moved } satisfies Attachment);
+			ws.serializeAttachment({ ...attachment, session: moved } satisfies Attachment);
 			this.broadcast({ type: "sessions", sessions: this.sessions() });
 		}
 		this.broadcast({ type: "feed", code: session.code, events: message.events });
@@ -230,6 +241,47 @@ export class ProjectRoom extends DurableObject<Env> {
 				remainingMs: e.endsAt - now,
 			}));
 		this.sendTo(ws, { type: "faults", active, reload });
+	}
+
+	/** Distinct browser sessions connected now. */
+	online(): number {
+		return this.sessions().length;
+	}
+
+	/** Disconnects cockpits, whose access is checked again as they reconnect. */
+	closeCockpits(): void {
+		for (const ws of this.ctx.getWebSockets("cockpit")) {
+			ws.close(4001, "Access changed");
+		}
+	}
+
+	closeAll(): void {
+		for (const ws of this.ctx.getWebSockets()) {
+			ws.close(4001, "Access changed");
+		}
+	}
+
+	/** Deletes everything this project has recorded. */
+	async destroy(): Promise<void> {
+		this.closeAll();
+		await this.ctx.storage.deleteAlarm();
+		await this.ctx.storage.deleteAll();
+	}
+
+	private withinDailyLimit(count: number, max: number | null): boolean {
+		const day = Math.floor(Date.now() / DAY);
+		const [row] = this.sql
+			.exec<{ events: number }>("SELECT events FROM usage WHERE day = ?", day)
+			.toArray();
+		const allowed = max === null || (row?.events ?? 0) + count <= max;
+		this.sql.exec(
+			`INSERT INTO usage VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET
+			events = events + excluded.events, dropped = dropped + excluded.dropped`,
+			day,
+			allowed ? count : 0,
+			allowed ? 0 : count,
+		);
+		return allowed;
 	}
 
 	// --- History ------------------------------------------------------------
@@ -491,6 +543,13 @@ export class ProjectRoom extends DurableObject<Env> {
 				`)
 				.toArray(),
 			journeys: this.journeys(),
+			dropped:
+				this.sql
+					.exec<{ dropped: number }>(
+						"SELECT dropped FROM usage WHERE day = ?",
+						Math.floor(Date.now() / DAY),
+					)
+					.toArray()[0]?.dropped ?? 0,
 		};
 	}
 

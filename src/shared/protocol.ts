@@ -205,6 +205,8 @@ export interface Overview {
 	endpoints: Array<EndpointStats>;
 	transitions: Array<{ from: string; to: string; count: number }>;
 	journeys: Array<Journey>;
+	/** Events ignored today because the project reached its daily limit. */
+	dropped: number;
 }
 
 export interface Project {
@@ -226,4 +228,65 @@ export interface StartExperiment {
 	sessionIds: Array<string>;
 	durationSec: number;
 	reload: boolean;
+}
+
+/** Null means no limit. */
+export interface Limits {
+	projects: number | null;
+	members: number | null;
+	/** Browser sessions online at once, across the workspace. */
+	sessions: number | null;
+	/** Recorded events per project and day. */
+	events: number | null;
+}
+
+export interface Workspace {
+	id: string;
+	name: string;
+	role: "owner" | "member";
+	suspended: boolean;
+	limits: Limits;
+	projects: Array<Project>;
+}
+
+export interface Account {
+	userId: string;
+	/** Empty for the built-in administrator. */
+	email: string;
+	isAdmin: boolean;
+	workspaces: Array<Workspace>;
+}
+
+export interface PendingInvite {
+	id: string;
+	email: string;
+	expiresAt: number;
+	/** Null for an invitation to a new workspace. */
+	workspaceId: string | null;
+}
+
+export interface Team {
+	members: Array<{ userId: string; email: string; role: "owner" | "member" }>;
+	invites: Array<PendingInvite>;
+}
+
+export interface AdminOverview {
+	workspaces: Array<{
+		id: string;
+		name: string;
+		suspended: boolean;
+		limits: Limits;
+		projects: number;
+		members: Team["members"];
+	}>;
+	invites: Array<PendingInvite>;
+}
+
+/** What a link is for, shown before it is used. */
+export interface LinkInfo {
+	email: string;
+	/** The workspace to join. Null when signing in or starting a new one. */
+	workspace: string | null;
+	/** The email already has an account. */
+	existing: boolean;
 }

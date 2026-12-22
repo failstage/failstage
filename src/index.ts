@@ -1,16 +1,36 @@
-import { isSignedIn, signIn } from "./worker/auth.ts";
+import type { Account, Project, Workspace } from "./shared/protocol.ts";
+import { hashToken, isAdminToken, newToken, readSession, sessionCookie } from "./worker/auth.ts";
 import { demoApi } from "./worker/demo-api.ts";
-import { InvalidInput, parseProject, parseStart, parseTargets } from "./worker/validate.ts";
+import { canSendEmail, inviteEmail, sendEmail, signInEmail } from "./worker/email.ts";
+import {
+	InvalidInput,
+	parseEmail,
+	parseLimits,
+	parseProject,
+	parseStart,
+	parseTargets,
+	parseWorkspaceName,
+} from "./worker/validate.ts";
 
 export { ProjectRoom } from "./worker/project-room.ts";
 export { Registry } from "./worker/registry.ts";
 
-/** The key in web/demo/index.html. It exists only outside production. */
+/** The key in demo/index.html. It exists only outside production. */
 const DEMO_KEY = "pk_demo";
+
+interface Call {
+	request: Request;
+	url: URL;
+	env: Env;
+	ctx: ExecutionContext;
+}
 
 function fail(status: number, error: string): Response {
 	return Response.json({ error }, { status });
 }
+
+const notFound = () => fail(404, "Not found.");
+const done = () => Response.json({ ok: true });
 
 function upgradeRequired(request: Request): Response | null {
 	return request.headers.get("upgrade") === "websocket" ? null : fail(426, "Expected a WebSocket.");
@@ -25,72 +45,244 @@ function isSameHost(request: Request, url: URL): boolean {
 	return URL.canParse(origin) && new URL(origin).host === url.host;
 }
 
+const registryOf = (ctx: ExecutionContext) => ctx.exports.Registry.getByName("main");
+const roomOf = (ctx: ExecutionContext, id: string) => ctx.exports.ProjectRoom.getByName(id);
+
 /** A page connects here with its public project key. */
-async function connectSdk(
-	request: Request,
-	url: URL,
-	env: Env,
-	ctx: ExecutionContext,
-): Promise<Response> {
-	const key = url.searchParams.get("key") ?? "";
-	const project = await ctx.exports.Registry.getByName("main").byKey(key);
+async function connectSdk({ request, url, ctx }: Call): Promise<Response> {
+	const found = await registryOf(ctx).connection(url.searchParams.get("key") ?? "");
 	const origin = request.headers.get("origin") ?? "";
 	// Listing origins keeps a copied script tag from working anywhere else,
 	// such as in production.
-	if (!project?.origins.includes(origin)) {
+	if (!found?.project.origins.includes(origin)) {
 		return fail(403, "Unknown key or origin.");
 	}
+	const { limits, siblings, project } = found;
+	if (limits.sessions !== null) {
+		const online = await Promise.all(siblings.map((id) => roomOf(ctx, id).online()));
+		if (online.reduce((sum, n) => sum + n, 0) >= limits.sessions) {
+			return fail(429, "This workspace has reached its limit of online sessions.");
+		}
+	}
 	const target = new URL(request.url);
-	target.search = "?role=sdk";
-	return ctx.exports.ProjectRoom.getByName(project.id).fetch(new Request(target, request));
+	target.search = `?role=sdk${limits.events === null ? "" : `&events=${limits.events}`}`;
+	return roomOf(ctx, project.id).fetch(new Request(target, request));
 }
 
-async function api(request: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
-	const { method } = request;
-	const route = `${method} ${url.pathname.slice("/api".length)}`;
-	const changes = method !== "GET" || request.headers.has("upgrade");
-	if (changes && !isSameHost(request, url)) {
-		return fail(403, "Wrong origin.");
-	}
+/** Links carry their token after `#`, which browsers never send to a server. */
+function linkTo({ request }: Call, kind: "login" | "invite", token: string): string {
+	return `${request.headers.get("origin")}/#${kind}=${token}`;
+}
 
-	if (route === "POST /login") {
-		const { token } = await request.json<{ token?: unknown }>();
-		const cookie = await signIn(request, String(token ?? ""), env.ADMIN_TOKEN);
-		if (!cookie) {
-			return fail(401, "That access token isn't right.");
+/** Everything that works without being signed in. */
+async function publicApi(call: Call, route: string): Promise<Response | null> {
+	const { request, env, ctx } = call;
+	const registry = registryOf(ctx);
+	const signedIn = (token: string) =>
+		Response.json({ ok: true }, { headers: { "set-cookie": sessionCookie(request, token) } });
+	switch (route) {
+		case "GET /config":
+			return Response.json({ email: canSendEmail(env) });
+		case "POST /auth/admin": {
+			const { token } = await request.json<{ token?: unknown }>();
+			if (!(await isAdminToken(String(token ?? ""), env.ADMIN_TOKEN))) {
+				return fail(401, "That access token isn't right.");
+			}
+			const session = newToken();
+			await registry.signInAdmin(await hashToken(session));
+			return signedIn(session);
 		}
-		return Response.json({ ok: true }, { headers: { "set-cookie": cookie } });
-	}
-	if (!(await isSignedIn(request, env.ADMIN_TOKEN))) {
-		return fail(401, "Sign in first.");
-	}
-
-	const registry = ctx.exports.Registry.getByName("main");
-	if (route === "GET /projects") {
-		if (env.DEMO === "on") {
-			await registry.create("Demo shop", [url.origin], DEMO_KEY);
+		case "POST /auth/link": {
+			const email = parseEmail((await request.json<{ email?: unknown }>()).email);
+			// Runs after the response, so neither its text nor its timing reveals
+			// whether the address has an account.
+			ctx.waitUntil(
+				(async () => {
+					const token = newToken();
+					if (canSendEmail(env) && (await registry.startLogin(email, await hashToken(token)))) {
+						await sendEmail(env, email, signInEmail(linkTo(call, "login", token)));
+					}
+				})(),
+			);
+			return done();
 		}
-		return Response.json(await registry.list());
+		case "POST /auth/inspect": {
+			const { kind, token } = await request.json<{ kind?: unknown; token?: unknown }>();
+			const hash = await hashToken(String(token ?? ""));
+			const info =
+				kind === "login" ? await registry.inspectLogin(hash) : await registry.inspectInvite(hash);
+			return info ? Response.json(info) : fail(410, "This link has expired or was already used.");
+		}
+		case "POST /auth/login": {
+			const { token } = await request.json<{ token?: unknown }>();
+			const session = newToken();
+			const ok = await registry.confirmLogin(
+				await hashToken(String(token ?? "")),
+				await hashToken(session),
+			);
+			return ok ? signedIn(session) : fail(410, "This link has expired or was already used.");
+		}
+		case "POST /auth/accept": {
+			const body = await request.json<{ token?: unknown; workspaceName?: unknown }>();
+			const current = await readSession(request);
+			const account = current ? await registry.account(current) : null;
+			const session = newToken();
+			const result = await registry.acceptInvite(
+				await hashToken(String(body.token ?? "")),
+				parseWorkspaceName(body.workspaceName),
+				account?.userId ?? null,
+				await hashToken(session),
+			);
+			if ("error" in result) {
+				return fail(409, result.error);
+			}
+			return result.newSession ? signedIn(session) : done();
+		}
+		case "POST /auth/logout": {
+			const current = await readSession(request);
+			if (current) {
+				await registry.signOut(current);
+			}
+			return signedIn("");
+		}
+		default:
+			return null;
 	}
-	if (route === "POST /projects") {
-		const { name, origins } = parseProject(await request.json());
-		return Response.json(await registry.create(name, origins), { status: 201 });
-	}
+}
 
-	const [, , , projectId = "", ...rest] = url.pathname.split("/");
-	if (!url.pathname.startsWith("/api/projects/")) {
-		return fail(404, "Not found.");
+/**
+ * Creates and emails an invitation. The link is returned only if `showLink` is
+ * set or no email could be sent, so that someone can pass it on.
+ */
+async function invite(
+	call: Call,
+	workspaceId: string | null,
+	showLink: boolean,
+): Promise<Response> {
+	const { request, env, ctx } = call;
+	const email = parseEmail((await request.json<{ email?: unknown }>()).email);
+	const token = newToken();
+	const result = await registryOf(ctx).invite(email, workspaceId, await hashToken(token));
+	if ("error" in result) {
+		return fail(409, result.error);
 	}
-	const project = await registry.byId(projectId);
-	if (!project) {
-		return fail(404, "No such project.");
+	const link = linkTo(call, "invite", token);
+	const emailed = await sendEmail(env, email, inviteEmail(link));
+	if (!emailed && !showLink && canSendEmail(env)) {
+		await registryOf(ctx).revokeInvite(result.id, workspaceId);
+		return fail(502, "The invitation couldn't be emailed. Check the address and try again.");
 	}
-	const room = ctx.exports.ProjectRoom.getByName(project.id);
-	switch (`${method} ${rest.join("/")}`) {
+	return Response.json({ emailed, link: showLink || !emailed ? link : null }, { status: 201 });
+}
+
+async function adminApi(call: Call, route: string): Promise<Response> {
+	const { request, ctx } = call;
+	const registry = registryOf(ctx);
+	const [, , section = "", id = "", action = ""] = route.split(" ")[1].split("/");
+	const closeAll = async () => {
+		const projects = await registry.projectsOf(id);
+		await Promise.all(projects.map((p) => roomOf(ctx, p.id).closeAll()));
+	};
+	switch (`${request.method} ${section}${id ? "/:id" : ""}${action ? `/${action}` : ""}`) {
+		case "GET ":
+			return Response.json(await registry.adminOverview());
+		case "POST invites":
+			return invite(call, null, true);
+		case "DELETE invites/:id":
+			await registry.revokeInvite(id, null);
+			return done();
+		case "PUT workspaces/:id": {
+			const body = await request.json<{ limits?: unknown; suspended?: unknown }>();
+			const failure = await registry.updateWorkspace(
+				id,
+				parseLimits(body.limits),
+				body.suspended === true,
+			);
+			if (failure) {
+				return fail(409, failure.error);
+			}
+			// Everyone reconnects, which applies the new limits.
+			await closeAll();
+			return done();
+		}
+		case "DELETE workspaces/:id": {
+			const projects = await registry.projectsOf(id);
+			const failure = await registry.deleteWorkspace(id);
+			if (failure) {
+				return fail(409, failure.error);
+			}
+			await Promise.all(projects.map((p) => roomOf(ctx, p.id).destroy()));
+			return done();
+		}
+		case "POST users/:id/link": {
+			// For servers that can't send email.
+			const email = await registry.emailOf(id);
+			const token = newToken();
+			if (!email || !(await registry.startLogin(email, await hashToken(token)))) {
+				return fail(409, "No link was created. A person can have 5 links per hour.");
+			}
+			return Response.json({ link: linkTo(call, "login", token) });
+		}
+		default:
+			return notFound();
+	}
+}
+
+async function workspaceApi(
+	call: Call,
+	workspace: Workspace,
+	rest: Array<string>,
+): Promise<Response> {
+	const { request, ctx } = call;
+	const registry = registryOf(ctx);
+	const [section = "", id = ""] = rest;
+	const isOwner = workspace.role === "owner";
+	switch (`${request.method} ${section}${id ? "/:id" : ""}`) {
+		case "POST projects": {
+			const { name, origins } = parseProject(await request.json());
+			const result = await registry.createProject(workspace.id, name, origins);
+			return Response.json(result, { status: "error" in result ? 409 : 201 });
+		}
+		case "GET team":
+			return Response.json(await registry.team(workspace.id));
+		case "POST invites":
+			return isOwner
+				? invite(call, workspace.id, false)
+				: fail(403, "Only an owner can invite people.");
+		case "DELETE invites/:id":
+			if (!isOwner) {
+				return fail(403, "Only an owner can cancel invitations.");
+			}
+			await registry.revokeInvite(id, workspace.id);
+			return done();
+		case "DELETE members/:id": {
+			if (!isOwner) {
+				return fail(403, "Only an owner can remove people.");
+			}
+			const failure = await registry.removeMember(workspace.id, id);
+			if (failure) {
+				return fail(409, failure.error);
+			}
+			await Promise.all(workspace.projects.map((p) => roomOf(ctx, p.id).closeCockpits()));
+			return done();
+		}
+		default:
+			return notFound();
+	}
+}
+
+async function projectApi(call: Call, project: Project, rest: Array<string>): Promise<Response> {
+	const { request, url, ctx } = call;
+	const room = roomOf(ctx, project.id);
+	switch (`${request.method} ${rest.join("/")}`) {
 		case "PUT ": {
 			const { name, origins } = parseProject(await request.json());
-			return Response.json(await registry.update(project.id, name, origins));
+			return Response.json(await registryOf(ctx).updateProject(project.id, name, origins));
 		}
+		case "DELETE ":
+			await registryOf(ctx).deleteProject(project.id);
+			await room.destroy();
+			return done();
 		case "GET live": {
 			const target = new URL(request.url);
 			target.search = "?role=cockpit";
@@ -111,12 +303,12 @@ async function api(request: Request, url: URL, env: Env, ctx: ExecutionContext):
 		case "POST stop": {
 			const { id } = await request.json<{ id?: unknown }>();
 			await room.stop(typeof id === "string" ? id : null);
-			return Response.json({ ok: true });
+			return done();
 		}
 		case "POST identify": {
 			const { sessionId } = await request.json<{ sessionId?: unknown }>();
 			await room.identify(String(sessionId));
-			return Response.json({ ok: true });
+			return done();
 		}
 		case "GET snapshot": {
 			const { searchParams: q } = url;
@@ -128,27 +320,64 @@ async function api(request: Request, url: URL, env: Env, ctx: ExecutionContext):
 			return found ? Response.json(found) : fail(404, "No picture was captured.");
 		}
 		default:
-			return fail(404, "Not found.");
+			return notFound();
 	}
+}
+
+async function signedInApi(call: Call, account: Account, route: string): Promise<Response> {
+	if (route === "GET /me") {
+		return Response.json(account);
+	}
+	const [, section, id = "", ...rest] = route.split(" ")[1].split("/");
+	if (section === "admin") {
+		return account.isAdmin ? adminApi(call, route) : notFound();
+	}
+	// Anything outside the account's own workspaces looks as if it didn't exist.
+	const workspaces = account.workspaces.filter((w) => !w.suspended);
+	if (section === "workspaces") {
+		const workspace = workspaces.find((w) => w.id === id);
+		return workspace ? workspaceApi(call, workspace, rest) : notFound();
+	}
+	if (section === "projects") {
+		const project = workspaces.flatMap((w) => w.projects).find((p) => p.id === id);
+		return project ? projectApi(call, project, rest) : notFound();
+	}
+	return notFound();
+}
+
+async function api(call: Call): Promise<Response> {
+	const { request, url, env, ctx } = call;
+	const route = `${request.method} ${url.pathname.slice("/api".length)}`;
+	const changes = request.method !== "GET" || request.headers.has("upgrade");
+	if (changes && !isSameHost(request, url)) {
+		return fail(403, "Wrong origin.");
+	}
+	const response = await publicApi(call, route);
+	if (response) {
+		return response;
+	}
+	const session = await readSession(request);
+	if (session && env.DEMO === "on" && route === "GET /me") {
+		await registryOf(ctx).ensureDemo(DEMO_KEY, url.origin);
+	}
+	const account = session ? await registryOf(ctx).account(session) : null;
+	return account ? signedInApi(call, account, route) : fail(401, "Sign in first.");
 }
 
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const url = new URL(request.url);
+		const call = { request, url, env, ctx };
 		try {
 			if (url.pathname === "/connect") {
-				return upgradeRequired(request) ?? (await connectSdk(request, url, env, ctx));
+				return upgradeRequired(request) ?? (await connectSdk(call));
 			}
 			if (url.pathname.startsWith("/demo-api/")) {
-				if (env.DEMO !== "on") {
-					return fail(404, "Not found.");
-				}
-				return await demoApi(url.pathname.slice("/demo-api".length));
+				return env.DEMO === "on"
+					? await demoApi(url.pathname.slice("/demo-api".length))
+					: notFound();
 			}
-			if (url.pathname.startsWith("/api/")) {
-				return await api(request, url, env, ctx);
-			}
-			return fail(404, "Not found.");
+			return url.pathname.startsWith("/api/") ? await api(call) : notFound();
 		} catch (error) {
 			if (error instanceof InvalidInput) {
 				return fail(400, error.message);

@@ -1,86 +1,580 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Project } from "../shared/protocol.ts";
+import type {
+	Account,
+	AdminOverview,
+	Limits,
+	LinkInfo,
+	PendingInvite,
+	Project,
+	Team,
+	Workspace,
+} from "../shared/protocol.ts";
+import { SESSION_DAYS } from "./auth.ts";
 
-interface Row extends Record<string, SqlStorageValue> {
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+const LOGIN_LIFETIME = 15 * MINUTE;
+const INVITE_LIFETIME = 7 * DAY;
+/** Limits how much email one address or workspace can cause. */
+const LOGINS_PER_HOUR = 5;
+const INVITES_PER_DAY = 20;
+
+/** The built-in administrator, who signs in with ADMIN_TOKEN. */
+const ADMIN = "admin";
+const MAIN = "main";
+
+const NEW_WORKSPACE: Limits = { projects: 3, members: 5, sessions: 200, events: 200_000 };
+
+type Row = Record<string, SqlStorageValue>;
+
+interface ProjectRow extends Row {
 	id: string;
 	name: string;
 	key: string;
 	origins: string;
 }
 
-function toProject(row: Row): Project {
-	return { ...row, origins: JSON.parse(row.origins) as Array<string> };
+interface WorkspaceRow extends Row {
+	id: string;
+	name: string;
+	suspended: number;
+	max_projects: number | null;
+	max_members: number | null;
+	max_sessions: number | null;
+	max_events: number | null;
 }
 
-/** The list of projects. There is one instance, named "main". */
+interface InviteRow extends Row {
+	id: string;
+	email: string;
+	workspace_id: string | null;
+	expires_at: number;
+}
+
+export type Failure = { error: string };
+
+function toProject({ id, name, key, origins }: ProjectRow): Project {
+	return { id, name, key, origins: JSON.parse(origins) as Array<string> };
+}
+
+function toLimits(row: WorkspaceRow): Limits {
+	return {
+		projects: row.max_projects,
+		members: row.max_members,
+		sessions: row.max_sessions,
+		events: row.max_events,
+	};
+}
+
+/** Accounts, workspaces and projects. There is one instance, named "main". */
 export class Registry extends DurableObject<Env> {
+	private readonly sql: SqlStorage;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		ctx.storage.sql.exec(`
+		this.sql = ctx.storage.sql;
+		this.sql.exec(`
 			CREATE TABLE IF NOT EXISTS projects (
-				id TEXT PRIMARY KEY,
-				name TEXT NOT NULL,
-				key TEXT NOT NULL UNIQUE,
-				origins TEXT NOT NULL,
+				id TEXT PRIMARY KEY, name TEXT NOT NULL, key TEXT NOT NULL UNIQUE,
+				origins TEXT NOT NULL, created_at INTEGER NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS users (
+				id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
+				is_admin INTEGER NOT NULL, created_at INTEGER NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS workspaces (
+				id TEXT PRIMARY KEY, name TEXT NOT NULL, suspended INTEGER NOT NULL DEFAULT 0,
+				max_projects INTEGER, max_members INTEGER, max_sessions INTEGER, max_events INTEGER,
 				created_at INTEGER NOT NULL
-			)
+			);
+			CREATE TABLE IF NOT EXISTS members (
+				workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL,
+				PRIMARY KEY (workspace_id, user_id)
+			);
+			CREATE TABLE IF NOT EXISTS invites (
+				id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, email TEXT NOT NULL,
+				workspace_id TEXT, open INTEGER NOT NULL, created_at INTEGER NOT NULL,
+				expires_at INTEGER NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS logins (
+				hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, open INTEGER NOT NULL,
+				created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS sessions (
+				hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+			);
 		`);
+		const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(projects)").toArray();
+		if (!columns.some(({ name }) => name === "workspace_id")) {
+			// Projects from before accounts existed belong to the administrator.
+			this.sql.exec(`ALTER TABLE projects ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '${MAIN}'`);
+		}
+		const now = Date.now();
+		this.sql.exec("INSERT OR IGNORE INTO users VALUES (?, '', 1, ?)", ADMIN, now);
+		this.sql.exec(
+			"INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES (?, 'Main', ?)",
+			MAIN,
+			now,
+		);
+		this.sql.exec("INSERT OR IGNORE INTO members VALUES (?, ?, 'owner')", MAIN, ADMIN);
 	}
 
-	list(): Array<Project> {
-		return this.ctx.storage.sql
-			.exec<Row>("SELECT id, name, key, origins FROM projects ORDER BY created_at")
+	private first<T extends Row>(query: string, ...params: Array<SqlStorageValue>): T | null {
+		return this.sql.exec<T>(query, ...params).toArray()[0] ?? null;
+	}
+
+	private count(query: string, ...params: Array<SqlStorageValue>): number {
+		return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${query}`, ...params).one().n;
+	}
+
+	// --- Signing in ---------------------------------------------------------
+
+	private openSession(userId: string, sessionHash: string): void {
+		const now = Date.now();
+		this.sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
+		this.sql.exec("DELETE FROM logins WHERE expires_at < ?", now - DAY);
+		this.sql.exec(
+			"INSERT INTO sessions VALUES (?, ?, ?)",
+			sessionHash,
+			userId,
+			now + SESSION_DAYS * DAY,
+		);
+	}
+
+	signInAdmin(sessionHash: string): void {
+		this.openSession(ADMIN, sessionHash);
+	}
+
+	signOut(sessionHash: string): void {
+		this.sql.exec("DELETE FROM sessions WHERE hash = ?", sessionHash);
+	}
+
+	/** Stores a sign-in link. Returns false if none should be sent. */
+	startLogin(email: string, hash: string): boolean {
+		const user = this.first<{ id: string }>(
+			"SELECT id FROM users WHERE email = ? AND email != ''",
+			email,
+		);
+		if (!user) {
+			return false;
+		}
+		const now = Date.now();
+		const recent = this.count(
+			"logins WHERE user_id = ? AND created_at > ?",
+			user.id,
+			now - 60 * MINUTE,
+		);
+		if (recent >= LOGINS_PER_HOUR) {
+			return false;
+		}
+		this.sql.exec(
+			"INSERT INTO logins VALUES (?, ?, 1, ?, ?)",
+			hash,
+			user.id,
+			now,
+			now + LOGIN_LIFETIME,
+		);
+		return true;
+	}
+
+	inspectLogin(hash: string): LinkInfo | null {
+		const row = this.first<{ email: string }>(
+			`SELECT email FROM logins JOIN users ON users.id = user_id
+			WHERE hash = ? AND open = 1 AND expires_at > ?`,
+			hash,
+			Date.now(),
+		);
+		return row ? { email: row.email, workspace: null, existing: true } : null;
+	}
+
+	confirmLogin(hash: string, sessionHash: string): boolean {
+		const row = this.first<{ user_id: string }>(
+			"UPDATE logins SET open = 0 WHERE hash = ? AND open = 1 AND expires_at > ? RETURNING user_id",
+			hash,
+			Date.now(),
+		);
+		if (!row) {
+			return false;
+		}
+		this.openSession(row.user_id, sessionHash);
+		return true;
+	}
+
+	account(sessionHash: string): Account | null {
+		const user = this.first<{ id: string; email: string; is_admin: number }>(
+			`SELECT users.id, email, is_admin FROM sessions JOIN users ON users.id = user_id
+			WHERE hash = ? AND expires_at > ?`,
+			sessionHash,
+			Date.now(),
+		);
+		if (!user) {
+			return null;
+		}
+		const workspaces = this.sql
+			.exec<WorkspaceRow & { role: string }>(
+				`SELECT workspaces.*, role FROM members JOIN workspaces ON workspaces.id = workspace_id
+				WHERE user_id = ? ORDER BY created_at`,
+				user.id,
+			)
+			.toArray()
+			.map((row): Workspace => ({
+				id: row.id,
+				name: row.name,
+				role: row.role === "owner" ? "owner" : "member",
+				suspended: row.suspended === 1,
+				limits: toLimits(row),
+				projects: this.projectsOf(row.id),
+			}));
+		return { userId: user.id, email: user.email, isAdmin: user.is_admin === 1, workspaces };
+	}
+
+	// --- Invitations --------------------------------------------------------
+
+	/** Invites to a workspace, or to a new one when `workspaceId` is null. */
+	invite(email: string, workspaceId: string | null, hash: string): PendingInvite | Failure {
+		const now = Date.now();
+		// An earlier invitation to the same place is replaced.
+		this.sql.exec(
+			"UPDATE invites SET open = 0 WHERE email = ? AND workspace_id IS ? AND open = 1",
+			email,
+			workspaceId,
+		);
+		if (workspaceId !== null) {
+			const member = this.count(
+				"members JOIN users ON users.id = user_id WHERE workspace_id = ? AND email = ?",
+				workspaceId,
+				email,
+			);
+			if (member > 0) {
+				return { error: "That person is already in this workspace." };
+			}
+			const workspace = this.first<WorkspaceRow>(
+				"SELECT * FROM workspaces WHERE id = ?",
+				workspaceId,
+			);
+			const taken =
+				this.count("members WHERE workspace_id = ?", workspaceId) +
+				this.count(
+					"invites WHERE workspace_id = ? AND open = 1 AND expires_at > ?",
+					workspaceId,
+					now,
+				);
+			const max = workspace?.max_members ?? null;
+			if (max !== null && taken >= max) {
+				return {
+					error: `This workspace can have ${max} people, including open invitations.`,
+				};
+			}
+			const today = this.count(
+				"invites WHERE workspace_id = ? AND created_at > ?",
+				workspaceId,
+				now - DAY,
+			);
+			if (today >= INVITES_PER_DAY) {
+				return { error: "This workspace has sent too many invitations today. Try again tomorrow." };
+			}
+		}
+		const invite = {
+			id: crypto.randomUUID(),
+			email,
+			workspaceId,
+			expiresAt: now + INVITE_LIFETIME,
+		};
+		this.sql.exec(
+			"INSERT INTO invites VALUES (?, ?, ?, ?, 1, ?, ?)",
+			invite.id,
+			hash,
+			email,
+			workspaceId,
+			now,
+			invite.expiresAt,
+		);
+		return invite;
+	}
+
+	private invites(where: string, ...params: Array<SqlStorageValue>): Array<PendingInvite> {
+		return this.sql
+			.exec<InviteRow>(
+				`SELECT id, email, workspace_id, expires_at FROM invites
+				WHERE open = 1 AND expires_at > ? AND ${where} ORDER BY created_at DESC`,
+				Date.now(),
+				...params,
+			)
+			.toArray()
+			.map((r) => ({
+				id: r.id,
+				email: r.email,
+				workspaceId: r.workspace_id,
+				expiresAt: r.expires_at,
+			}));
+	}
+
+	revokeInvite(id: string, workspaceId: string | null): void {
+		this.sql.exec(
+			"UPDATE invites SET open = 0 WHERE id = ? AND workspace_id IS ?",
+			id,
+			workspaceId,
+		);
+	}
+
+	inspectInvite(hash: string): LinkInfo | null {
+		const [invite] = this.invites("hash = ?", hash);
+		if (!invite) {
+			return null;
+		}
+		const workspace =
+			invite.workspaceId === null
+				? null
+				: (this.first<{ name: string }>(
+						"SELECT name FROM workspaces WHERE id = ?",
+						invite.workspaceId,
+					)?.name ?? null);
+		return {
+			email: invite.email,
+			workspace,
+			existing: this.count("users WHERE email = ?", invite.email) > 0,
+		};
+	}
+
+	acceptInvite(
+		hash: string,
+		workspaceName: string,
+		currentUser: string | null,
+		sessionHash: string,
+	): { newSession: boolean } | Failure {
+		const [invite] = this.invites("hash = ?", hash);
+		if (!invite) {
+			return { error: "This invitation has expired or was already used. Ask for a new one." };
+		}
+		const user = this.first<{ id: string }>("SELECT id FROM users WHERE email = ?", invite.email);
+		// An invitation proves nothing about an existing account, because the
+		// person who sent it may have seen the link.
+		if (user && user.id !== currentUser) {
+			return { error: `Sign in as ${invite.email} first, then open the invitation again.` };
+		}
+		const now = Date.now();
+		const userId = user?.id ?? crypto.randomUUID();
+		if (!user) {
+			this.sql.exec("INSERT INTO users VALUES (?, ?, 0, ?)", userId, invite.email, now);
+		}
+		if (invite.workspaceId === null) {
+			const id = crypto.randomUUID();
+			const { projects, members, sessions, events } = NEW_WORKSPACE;
+			this.sql.exec(
+				"INSERT INTO workspaces VALUES (?, ?, 0, ?, ?, ?, ?, ?)",
+				id,
+				workspaceName,
+				projects,
+				members,
+				sessions,
+				events,
+				now,
+			);
+			this.sql.exec("INSERT INTO members VALUES (?, ?, 'owner')", id, userId);
+		} else {
+			this.sql.exec(
+				"INSERT OR IGNORE INTO members VALUES (?, ?, 'member')",
+				invite.workspaceId,
+				userId,
+			);
+		}
+		this.sql.exec("UPDATE invites SET open = 0 WHERE id = ?", invite.id);
+		if (!user) {
+			this.openSession(userId, sessionHash);
+		}
+		return { newSession: !user };
+	}
+
+	// --- Teams --------------------------------------------------------------
+
+	private membersOf(workspaceId: string): Team["members"] {
+		return this.sql
+			.exec<{ id: string; email: string; role: string }>(
+				`SELECT users.id, email, role FROM members JOIN users ON users.id = user_id
+				WHERE workspace_id = ? ORDER BY role DESC, email`,
+				workspaceId,
+			)
+			.toArray()
+			.map((r) => ({
+				userId: r.id,
+				email: r.email,
+				role: r.role === "owner" ? "owner" : "member",
+			}));
+	}
+
+	team(workspaceId: string): Team {
+		return {
+			members: this.membersOf(workspaceId),
+			invites: this.invites("workspace_id = ?", workspaceId),
+		};
+	}
+
+	removeMember(workspaceId: string, userId: string): Failure | null {
+		const members = this.membersOf(workspaceId);
+		const owners = members.filter((m) => m.role === "owner");
+		if (owners.length === 1 && owners[0]?.userId === userId) {
+			return { error: "A workspace needs an owner, so its last owner can't be removed." };
+		}
+		this.sql.exec(
+			"DELETE FROM members WHERE workspace_id = ? AND user_id = ?",
+			workspaceId,
+			userId,
+		);
+		return null;
+	}
+
+	// --- Administration -----------------------------------------------------
+
+	adminOverview(): AdminOverview {
+		return {
+			workspaces: this.sql
+				.exec<WorkspaceRow>("SELECT * FROM workspaces ORDER BY created_at")
+				.toArray()
+				.map((row) => ({
+					id: row.id,
+					name: row.name,
+					suspended: row.suspended === 1,
+					limits: toLimits(row),
+					projects: this.count("projects WHERE workspace_id = ?", row.id),
+					members: this.membersOf(row.id),
+				})),
+			invites: this.invites("workspace_id IS NULL"),
+		};
+	}
+
+	updateWorkspace(id: string, limits: Limits, suspended: boolean): Failure | null {
+		if (id === MAIN && suspended) {
+			return { error: "The main workspace can't be suspended." };
+		}
+		this.sql.exec(
+			`UPDATE workspaces SET max_projects = ?, max_members = ?, max_sessions = ?, max_events = ?,
+			suspended = ? WHERE id = ?`,
+			limits.projects,
+			limits.members,
+			limits.sessions,
+			limits.events,
+			suspended ? 1 : 0,
+			id,
+		);
+		return null;
+	}
+
+	/** Deletes a workspace and any people who are in no other one. */
+	deleteWorkspace(id: string): Failure | null {
+		if (id === MAIN) {
+			return { error: "The main workspace can't be deleted." };
+		}
+		this.sql.exec("DELETE FROM projects WHERE workspace_id = ?", id);
+		this.sql.exec("DELETE FROM members WHERE workspace_id = ?", id);
+		this.sql.exec("DELETE FROM invites WHERE workspace_id = ?", id);
+		this.sql.exec("DELETE FROM workspaces WHERE id = ?", id);
+		this.sql.exec(
+			"DELETE FROM users WHERE is_admin = 0 AND id NOT IN (SELECT user_id FROM members)",
+		);
+		this.sql.exec("DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)");
+		this.sql.exec("DELETE FROM logins WHERE user_id NOT IN (SELECT id FROM users)");
+		return null;
+	}
+
+	emailOf(userId: string): string | null {
+		return (
+			this.first<{ email: string }>("SELECT email FROM users WHERE id = ? AND email != ''", userId)
+				?.email ?? null
+		);
+	}
+
+	// --- Projects -----------------------------------------------------------
+
+	projectsOf(workspaceId: string): Array<Project> {
+		return this.sql
+			.exec<ProjectRow>(
+				"SELECT * FROM projects WHERE workspace_id = ? ORDER BY created_at",
+				workspaceId,
+			)
 			.toArray()
 			.map(toProject);
 	}
 
-	byKey(key: string): Project | null {
-		const [row] = this.ctx.storage.sql
-			.exec<Row>("SELECT id, name, key, origins FROM projects WHERE key = ?", key)
-			.toArray();
-		return row ? toProject(row) : null;
-	}
-
-	byId(id: string): Project | null {
-		const [row] = this.ctx.storage.sql
-			.exec<Row>("SELECT id, name, key, origins FROM projects WHERE id = ?", id)
-			.toArray();
-		return row ? toProject(row) : null;
-	}
-
-	create(name: string, origins: Array<string>, fixedKey?: string): Project {
-		const existing = fixedKey ? this.byKey(fixedKey) : null;
-		if (existing && origins.every((origin) => existing.origins.includes(origin))) {
-			return existing;
+	/** Finds the project of a script tag, with what limits its use. */
+	connection(key: string): { project: Project; limits: Limits; siblings: Array<string> } | null {
+		const row = this.first<ProjectRow & { workspace_id: string }>(
+			"SELECT * FROM projects WHERE key = ?",
+			key,
+		);
+		const workspace =
+			row &&
+			this.first<WorkspaceRow>(
+				"SELECT * FROM workspaces WHERE id = ? AND suspended = 0",
+				row.workspace_id,
+			);
+		if (!row || !workspace) {
+			return null;
 		}
-		if (existing) {
-			const merged = [...new Set([...existing.origins, ...origins])];
-			return this.update(existing.id, existing.name, merged) ?? existing;
+		return {
+			project: toProject(row),
+			limits: toLimits(workspace),
+			siblings: this.projectsOf(workspace.id).map((p) => p.id),
+		};
+	}
+
+	createProject(workspaceId: string, name: string, origins: Array<string>): Project | Failure {
+		const workspace = this.first<WorkspaceRow>(
+			"SELECT * FROM workspaces WHERE id = ?",
+			workspaceId,
+		);
+		const max = workspace?.max_projects ?? null;
+		if (max !== null && this.projectsOf(workspaceId).length >= max) {
+			return { error: `This workspace can have ${max} projects.` };
 		}
 		const project: Project = {
 			id: crypto.randomUUID(),
 			name,
-			key: fixedKey ?? `pk_${crypto.randomUUID().replaceAll("-", "")}`,
+			key: `pk_${crypto.randomUUID().replaceAll("-", "")}`,
 			origins,
 		};
-		this.ctx.storage.sql.exec(
-			"INSERT INTO projects (id, name, key, origins, created_at) VALUES (?, ?, ?, ?, ?)",
+		this.insertProject(project, workspaceId);
+		return project;
+	}
+
+	private insertProject(project: Project, workspaceId: string): void {
+		this.sql.exec(
+			"INSERT INTO projects (id, name, key, origins, created_at, workspace_id) VALUES (?, ?, ?, ?, ?, ?)",
 			project.id,
 			project.name,
 			project.key,
 			JSON.stringify(project.origins),
 			Date.now(),
+			workspaceId,
 		);
-		return project;
 	}
 
-	update(id: string, name: string, origins: Array<string>): Project | null {
-		this.ctx.storage.sql.exec(
-			"UPDATE projects SET name = ?, origins = ? WHERE id = ?",
+	/** Adds the sample project, and allows it on the current address. */
+	ensureDemo(key: string, origin: string): void {
+		const row = this.first<ProjectRow>("SELECT * FROM projects WHERE key = ?", key);
+		if (!row) {
+			this.insertProject(
+				{ id: crypto.randomUUID(), name: "Demo shop", key, origins: [origin] },
+				MAIN,
+			);
+			return;
+		}
+		const project = toProject(row);
+		if (!project.origins.includes(origin)) {
+			this.updateProject(project.id, project.name, [...project.origins, origin]);
+		}
+	}
+
+	updateProject(id: string, name: string, origins: Array<string>): Project | null {
+		const row = this.first<ProjectRow>(
+			"UPDATE projects SET name = ?, origins = ? WHERE id = ? RETURNING *",
 			name,
 			JSON.stringify(origins),
 			id,
 		);
-		return this.byId(id);
+		return row && toProject(row);
+	}
+
+	deleteProject(id: string): void {
+		this.sql.exec("DELETE FROM projects WHERE id = ?", id);
 	}
 }

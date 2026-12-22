@@ -20,7 +20,7 @@ echo "ADMIN_TOKEN=$(openssl rand -hex 16)" > .env
 docker compose up -d
 ```
 
-Open http://localhost:8787, sign in with the token from `.env`, and create a project. Data is stored in the `data` volume.
+Open http://localhost:8787, sign in with the token from `.env`, and create a project. That token makes you the administrator. Data is stored in the `data` volume.
 
 To share it, put a reverse proxy with HTTPS in front. It must pass WebSockets through and keep the original `Host` header. A page served over HTTPS can only load the script over HTTPS. The container uses the open source [workerd](https://github.com/cloudflare/workerd) runtime, and needs no Cloudflare account. Its on-disk storage is still marked experimental, so back up the volume.
 
@@ -34,6 +34,16 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 ```
 
 `FAILSTAGE_DOMAIN` is optional and must belong to a domain in your Cloudflare account. Set it on every deploy.
+
+To have invitations and sign-in links emailed, [set up the domain for Cloudflare Email Sending](https://developers.cloudflare.com/email-service/) and also set `FAILSTAGE_EMAIL_FROM=hello@example.com` on every deploy. Emailing people outside your Cloudflare account needs the Workers Paid plan.
+
+## Invite people
+
+Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**.
+
+There are no passwords: people sign in with a link that works once. Without email, you copy invitation and sign-in links from the cockpit and send them yourself. Only send a link to the person it is for.
+
+A new workspace can have 3 projects, 5 people, 200 browser sessions online at once, and 200,000 recorded events per project and day. The administrator can change these limits, and suspend or delete a workspace. The administrator's own workspace has no limits.
 
 ## How it works
 
@@ -63,7 +73,7 @@ Readable names in URLs can't be told apart from fixed ones. Group them with `dat
 
 - Only `fetch` and `XMLHttpRequest` are intercepted. Requests made by your server, WebSockets, `EventSource`, `sendBeacon`, service workers and static files are not.
 - The project key is public, as in any browser analytics tool. It can add data, but it can't start outages or read anything.
-- Everyone signs in with one shared access token. There are no user accounts yet.
+- The administrator doesn't see customers' projects in the cockpit, but whoever runs the server can read its database.
 
 ## Develop
 
@@ -85,6 +95,6 @@ Open the cockpit, then the demo shop at `/demo/`. The shop handles some failures
 
 ## License
 
-The server and cockpit are under the [GNU Affero General Public License v3.0](LICENSE). If you change them and let others use them over a network, you must offer those people your changed source code. The app links to its source: point `SOURCE_URL` in `web/cockpit/main.tsx` at yours.
+The server and cockpit are under the [GNU Affero General Public License v3.0](LICENSE). If you change them and let others use them over a network, you must offer those people your changed source code. The app links to its source: point `SOURCE_URL` in `web/cockpit/sign-in.tsx` at yours.
 
 The script you add to your own pages is under the [MIT License](web/sdk/LICENSE), so AGPL doesn't reach your app. That covers `web/sdk`, `src/shared/protocol.ts` and `src/shared/paths.ts`, which are the only files built into `sdk.js`.

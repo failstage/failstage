@@ -1,6 +1,7 @@
 import { FAULT_TYPES } from "../shared/protocol.ts";
 import type {
 	Fault,
+	Limits,
 	PageSnapshot,
 	SdkMessage,
 	StartExperiment,
@@ -202,4 +203,27 @@ export function parseProject(value: unknown): { name: string; origins: Array<str
 		throw new InvalidInput("Add at least one allowed origin.");
 	}
 	return { name, origins: [...new Set(origins)] };
+}
+
+export function parseEmail(value: unknown): string {
+	const email = text(value, 254).trim().toLowerCase();
+	if (!/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(email)) {
+		throw new InvalidInput("Enter a valid email address.");
+	}
+	return email;
+}
+
+export function parseWorkspaceName(value: unknown): string {
+	return (typeof value === "string" ? value.trim().slice(0, 60) : "") || "My workspace";
+}
+
+export function parseLimits(value: unknown): Limits {
+	const f = fields(value);
+	const limit = (entry: unknown) => (entry === null ? null : Math.round(number(entry, 0, 1e9)));
+	return {
+		projects: limit(f["projects"]),
+		members: limit(f["members"]),
+		sessions: limit(f["sessions"]),
+		events: limit(f["events"]),
+	};
 }
