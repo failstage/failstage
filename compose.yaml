@@ -1,0 +1,14 @@
+services:
+  failstage:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Local only. Put a reverse proxy with HTTPS in front to share it.
+      - "127.0.0.1:8787:8787"
+    environment:
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Set ADMIN_TOKEN in .env. Create one with "openssl rand -hex 16".}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

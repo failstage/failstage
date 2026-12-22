@@ -1,0 +1,272 @@
+import { useEffect, useRef, useState } from "react";
+import type {
+	Experiment,
+	Fault,
+	Journey,
+	PageSnapshot,
+	RouteResult,
+	Severity,
+	Target,
+} from "../../src/shared/protocol.ts";
+import { call } from "./api.ts";
+
+export const percent = (value: number) => `${Math.round(value * 100)}%`;
+export const duration = (ms: number | null) =>
+	ms === null ? "–" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+
+export function describeFault(fault: Fault): string {
+	const share = fault.probability < 1 ? `, ${percent(fault.probability)} of requests` : "";
+	const names: Record<Fault["type"], string> = {
+		down: "Unreachable",
+		http: `HTTP ${fault.status}`,
+		latency: `${duration(fault.latencyMs)} slower`,
+		hang: "Never responds",
+		empty: "Empty response",
+		malformed: "Broken JSON",
+		partial: "Missing data",
+	};
+	return names[fault.type] + share;
+}
+
+export function describeTargets(targets: Array<Target>): string {
+	const [first] = targets;
+	if (!first) {
+		return "";
+	}
+	const name = first.path === "*" ? first.origin : `${first.method} ${first.path}`;
+	return targets.length > 1 ? `${name} and ${targets.length - 1} more` : name;
+}
+
+const STATUS: Record<Severity, { label: string; color: string; path: string }> = {
+	broken: { label: "Broken", color: "var(--critical)", path: "M4 4l8 8M12 4l-8 8" },
+	degraded: { label: "Degraded", color: "var(--warning)", path: "M8 2.5v7M8 12.2v1.3" },
+	resilient: { label: "Resilient", color: "var(--good)", path: "M3 8.5l3.5 3.5L13 4.5" },
+	unaffected: { label: "Unaffected", color: "var(--ink-2)", path: "M3 8h10" },
+	untested: { label: "Not visited yet", color: "var(--ink-2)", path: "M8 7.9v.2" },
+};
+
+export function Status({ severity }: { severity: Severity }) {
+	const { label, color, path } = STATUS[severity];
+	return (
+		<span className="status">
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 16 16"
+				fill="none"
+				stroke={color}
+				strokeWidth="2.5"
+				strokeLinecap="round"
+				aria-hidden="true"
+			>
+				<path d={path} />
+			</svg>
+			{label}
+		</span>
+	);
+}
+
+export function Meter({ value }: { value: number }) {
+	return (
+		<span className="meter">
+			<i>
+				<b style={{ width: `${value}%` }} />
+			</i>
+			<span className="num">{value}</span>
+		</span>
+	);
+}
+
+export function JourneyLine({
+	journey,
+	hitAt,
+	blocks,
+}: {
+	journey: Journey;
+	hitAt: number | null;
+	blocks: boolean;
+}) {
+	return (
+		<div className="journey">
+			{journey.steps.map((step, i) => (
+				<span key={step} className="row" style={{ gap: 6 }}>
+					{i > 0 && (
+						<span className="muted" aria-hidden="true">
+							→
+						</span>
+					)}
+					<span
+						className="step mono"
+						data-hit={i === hitAt}
+						data-after={blocks && hitAt !== null && i > hitAt}
+					>
+						{step}
+					</span>
+				</span>
+			))}
+			<span className="muted">
+				{journey.sessions} {journey.sessions === 1 ? "session" : "sessions"}
+			</span>
+		</div>
+	);
+}
+
+/** Pictures come from browsers, so scripts and network access are both blocked. */
+const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`;
+
+function Picture({ title, url }: { title: string; url: string }) {
+	const [picture, setPicture] = useState<PageSnapshot | null>(null);
+	const [scale, setScale] = useState(0.3);
+	const box = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		let current = true;
+		call<PageSnapshot>(url).then(
+			(p) => current && setPicture(p),
+			() => current && setPicture(null),
+		);
+		return () => {
+			current = false;
+		};
+	}, [url]);
+	useEffect(() => {
+		if (!box.current || !picture) {
+			return undefined;
+		}
+		const observer = new ResizeObserver(([entry]) => {
+			if (entry) {
+				setScale(entry.contentRect.width / picture.width);
+			}
+		});
+		observer.observe(box.current);
+		return () => observer.disconnect();
+	}, [picture]);
+	return (
+		<div className="stack" style={{ gap: 6 }}>
+			<h3>{title}</h3>
+			{picture?.html ? (
+				<div className="picture" ref={box} style={{ height: picture.height * scale }}>
+					<iframe
+						title={title}
+						sandbox=""
+						srcDoc={picture.html.replace("<!doctype html>", `<!doctype html>${POLICY}`)}
+						style={{ width: picture.width, height: picture.height, transform: `scale(${scale})` }}
+					/>
+				</div>
+			) : (
+				<p className="muted">
+					{picture
+						? "This page was too large to picture. Its text was still measured."
+						: "No picture was captured."}
+				</p>
+			)}
+		</div>
+	);
+}
+
+const VERDICT: Record<RouteResult["verdict"], string> = {
+	"as-predicted": "As predicted",
+	surprise: "Surprise: not predicted",
+	"not-hit": "Predicted, but not hit",
+	untested: "Open this page to test it",
+};
+
+export function Results({ projectId, experiment }: { projectId: string; experiment: Experiment }) {
+	const { result, prediction } = experiment;
+	const [open, setOpen] = useState<string | null>(null);
+	if (!result) {
+		return null;
+	}
+	const pictured =
+		result.routes.find((r) => r.route === open) ?? result.routes.find((r) => r.hasDuring);
+	const base = `/projects/${projectId}/snapshot?experiment=${experiment.id}&route=${encodeURIComponent(pictured?.route ?? "")}`;
+	return (
+		<div className="stack">
+			<div className="row" style={{ gap: 32 }}>
+				<div>
+					<div className="score">{result.score}</div>
+					<div className="muted">Observed blast radius</div>
+				</div>
+				<div>
+					<div className="score muted">{prediction.score}</div>
+					<div className="muted">Predicted</div>
+				</div>
+				<p className="muted" style={{ flex: 1, minWidth: 220 }}>
+					{result.coverage < 1
+						? `${percent(result.coverage)} of the traffic at risk has been tested. The observed number can rise until every affected page is visited.`
+						: "Every page at risk was visited."}
+				</p>
+			</div>
+			{result.routes.length > 0 && (
+				<div className="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th>Page</th>
+								<th>Outcome</th>
+								<th>Prediction</th>
+								<th className="num">Failed requests</th>
+								<th className="num">Text lost</th>
+								<th className="num">Ready in</th>
+								<th>New errors</th>
+								<th />
+							</tr>
+						</thead>
+						<tbody>
+							{result.routes.map((r) => (
+								<tr key={r.route}>
+									<td className="mono">{r.route}</td>
+									<td>
+										<Status severity={r.severity} />
+									</td>
+									<td>{VERDICT[r.verdict]}</td>
+									<td className="num">{r.faultedRequests}</td>
+									<td className="num">{r.contentLoss === null ? "–" : percent(r.contentLoss)}</td>
+									<td className="num">
+										{duration(r.settleMs)}
+										{r.baselineSettleMs !== null && (
+											<span className="muted"> / {duration(r.baselineSettleMs)}</span>
+										)}
+									</td>
+									<td className="mono">{r.errors.join("; ") || "–"}</td>
+									<td>
+										{r.hasDuring && (
+											<button type="button" className="link" onClick={() => setOpen(r.route)}>
+												Compare
+											</button>
+										)}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			)}
+			{pictured?.hasDuring && (
+				<div className="stack" style={{ gap: 10 }}>
+					<h2>
+						<span className="mono">{pictured.route}</span> before and during
+					</h2>
+					<div className="pictures">
+						<Picture title="Before" url={`${base}&phase=before`} />
+						{/* The page is captured again on each visit, so refetch when more requests failed. */}
+						<Picture
+							title="During the outage"
+							url={`${base}&phase=during&n=${pictured.faultedRequests}`}
+						/>
+					</div>
+				</div>
+			)}
+			{result.journeys.length > 0 && (
+				<div className="stack" style={{ gap: 10 }}>
+					<h2>Journeys</h2>
+					{result.journeys.map((j) => (
+						<div key={j.steps.join()} className="row">
+							<Status severity={j.outcome} />
+							<JourneyLine journey={j} hitAt={j.brokenAt} blocks />
+						</div>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}

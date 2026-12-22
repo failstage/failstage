@@ -1,0 +1,301 @@
+import { useState } from "react";
+import type { FormEvent } from "react";
+import type { Experiment, Overview, Project } from "../../src/shared/protocol.ts";
+import { call, errorText } from "./api.ts";
+import {
+	describeFault,
+	describeTargets,
+	duration,
+	JourneyLine,
+	percent,
+	Results,
+} from "./parts.tsx";
+
+export function UsageView({ overview }: { overview: Overview | null }) {
+	if (!overview) {
+		return <p className="muted">Loading…</p>;
+	}
+	if (overview.visits === 0) {
+		return (
+			<p className="muted">No page visits recorded yet. They appear here as people use your app.</p>
+		);
+	}
+	return (
+		<div className="stack">
+			<section className="panel">
+				<header>
+					<h2>Common journeys</h2>
+					<span className="muted">
+						Learned from {overview.visits} visits
+						{overview.since !== null && ` since ${new Date(overview.since).toLocaleDateString()}`}
+					</span>
+				</header>
+				{overview.journeys.length === 0 && (
+					<p className="muted">Nobody has moved between pages yet.</p>
+				)}
+				{overview.journeys.map((j) => (
+					<JourneyLine key={j.steps.join()} journey={j} hitAt={null} blocks={false} />
+				))}
+			</section>
+			<section className="panel">
+				<h2>Pages</h2>
+				<div className="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th>Page</th>
+								<th className="num">Visits</th>
+								<th className="num">Share</th>
+								<th className="num">Ready in (p75)</th>
+								<th className="num">LCP (p75)</th>
+								<th className="num">CLS (p75)</th>
+								<th>Next page</th>
+							</tr>
+						</thead>
+						<tbody>
+							{overview.routes.map((r) => (
+								<tr key={r.route}>
+									<td className="mono">{r.route}</td>
+									<td className="num">{r.visits}</td>
+									<td className="num">{percent(r.traffic)}</td>
+									<td className="num">{duration(r.settleP75)}</td>
+									<td className="num">{duration(r.lcpP75)}</td>
+									<td className="num">{r.cls === null ? "–" : r.cls.toFixed(2)}</td>
+									<td className="mono">
+										{overview.transitions
+											.filter((t) => t.from === r.route)
+											.slice(0, 3)
+											.map((t) => `${t.to} (${t.count})`)
+											.join(", ") || "–"}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			</section>
+			<section className="panel">
+				<h2>Endpoints</h2>
+				<div className="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th>Endpoint</th>
+								<th className="num">Calls</th>
+								<th className="num">Real failures</th>
+								<th className="num">Response time (p75)</th>
+							</tr>
+						</thead>
+						<tbody>
+							{overview.endpoints.map((e) => (
+								<tr key={`${e.method} ${e.origin}${e.path}`}>
+									<td className="mono">
+										<span className="muted">
+											{e.method} {e.origin}
+										</span>
+										{e.path}
+									</td>
+									<td className="num">{e.calls}</td>
+									<td className="num">{(e.errorRate * 100).toFixed(1)}%</td>
+									<td className="num">{duration(e.p75)}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			</section>
+		</div>
+	);
+}
+
+export function HistoryView({
+	projectId,
+	history,
+}: {
+	projectId: string;
+	history: Array<Experiment>;
+}) {
+	const [openId, setOpenId] = useState<string | null>(null);
+	const done = history.filter((e) => e.status === "done");
+	const open = done.find((e) => e.id === openId) ?? done[0];
+	if (!open) {
+		return (
+			<p className="muted">
+				No finished outages yet. Results are kept here so you can compare fixes.
+			</p>
+		);
+	}
+	return (
+		<div className="stack">
+			<section className="panel">
+				<h2>Finished outages</h2>
+				<div className="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th>Outage</th>
+								<th>When</th>
+								<th className="num">Predicted</th>
+								<th className="num">Observed</th>
+								<th className="num">Tested</th>
+							</tr>
+						</thead>
+						<tbody>
+							{done.map((e) => (
+								<tr key={e.id}>
+									<td>
+										<button
+											type="button"
+											className="link"
+											aria-pressed={e.id === open.id}
+											onClick={() => setOpenId(e.id)}
+										>
+											{e.name}
+										</button>
+									</td>
+									<td>{new Date(e.startedAt).toLocaleString()}</td>
+									<td className="num">{e.prediction.score}</td>
+									<td className="num">{e.result?.score ?? "–"}</td>
+									<td className="num">{e.result ? percent(e.result.coverage) : "–"}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			</section>
+			<section className="panel">
+				<header>
+					<h2>{open.name}</h2>
+					<span className="muted">
+						{describeTargets(open.targets)} · {describeFault(open.fault)}
+					</span>
+				</header>
+				<Results key={open.id} projectId={projectId} experiment={open} />
+			</section>
+		</div>
+	);
+}
+
+export function ProjectForm({
+	project,
+	onSaved,
+}: {
+	project: Project | null;
+	onSaved: (project: Project) => void;
+}) {
+	const [name, setName] = useState(project?.name ?? "");
+	const [origins, setOrigins] = useState(project?.origins.join(", ") ?? "");
+	const [message, setMessage] = useState("");
+	const [error, setError] = useState("");
+	async function save(event: FormEvent) {
+		event.preventDefault();
+		setError("");
+		setMessage("");
+		const body = { name, origins: origins.split(/[\s,]+/).filter(Boolean) };
+		try {
+			const saved = project
+				? await call<Project>(`/projects/${project.id}`, "PUT", body)
+				: await call<Project>("/projects", "POST", body);
+			setMessage("Saved.");
+			onSaved(saved);
+		} catch (error_) {
+			setError(errorText(error_));
+		}
+	}
+	return (
+		<form className="panel" onSubmit={save}>
+			<h2>{project ? "Project settings" : "New project"}</h2>
+			<label className="field">
+				<span>Name</span>
+				<input required value={name} onChange={(e) => setName(e.target.value)} />
+			</label>
+			<label className="field">
+				<span>Allowed origins, separated by commas</span>
+				<input
+					required
+					placeholder="https://staging.example.com, http://localhost:3000"
+					value={origins}
+					onChange={(e) => setOrigins(e.target.value)}
+				/>
+			</label>
+			<p className="muted">The script does nothing on other sites, so leave production out.</p>
+			<div className="row">
+				<button type="submit" className="primary">
+					{project ? "Save changes" : "Create project"}
+				</button>
+				{message && <span role="status">{message}</span>}
+				{error && (
+					<span className="error" role="alert">
+						{error}
+					</span>
+				)}
+			</div>
+		</form>
+	);
+}
+
+export function SetupView({
+	project,
+	online,
+	onSaved,
+}: {
+	project: Project;
+	online: number;
+	onSaved: (project: Project) => void;
+}) {
+	const [copied, setCopied] = useState(false);
+	const snippet = `<script src="${location.origin}/sdk.js" data-key="${project.key}"></script>`;
+	return (
+		<div className="narrow stack">
+			<section className="panel">
+				<h2>Add one line to your page</h2>
+				<p>
+					Put it first in <code>&lt;head&gt;</code>, before your own scripts, so it sees every
+					request.
+				</p>
+				<pre>
+					<code>{snippet}</code>
+				</pre>
+				<div className="row">
+					<button
+						type="button"
+						className="primary"
+						onClick={() => {
+							navigator.clipboard.writeText(snippet).then(
+								() => setCopied(true),
+								() => setCopied(false),
+							);
+						}}
+					>
+						{copied ? "Copied" : "Copy script tag"}
+					</button>
+					<span className="muted" role="status">
+						{online > 0
+							? `Working: ${online} ${online === 1 ? "session" : "sessions"} online.`
+							: "Waiting for the first page to connect…"}
+					</span>
+				</div>
+				{project.key === "pk_demo" && (
+					<p>
+						This is the sample project.{" "}
+						<a href="/demo/" target="_blank" rel="noreferrer">
+							Open the demo shop
+						</a>{" "}
+						in another tab and click around.
+					</p>
+				)}
+				<h3>If your site uses a Content Security Policy</h3>
+				<p className="muted">
+					Allow <code>{location.origin}</code> in <code>script-src</code>, and{" "}
+					<code>{location.origin.replace("http", "ws")}</code> in <code>connect-src</code>.
+				</p>
+				<h3>If your URLs contain readable names</h3>
+				<p className="muted">
+					Numbers and ids are grouped automatically. For slugs, add{" "}
+					<code>{'data-routes="/products/:slug, /blog/:slug"'}</code>.
+				</p>
+			</section>
+			<ProjectForm key={project.id} project={project} onSaved={onSaved} />
+		</div>
+	);
+}

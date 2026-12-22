@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+import type { Target } from "./protocol.ts";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether a path segment looks like an identifier and not a fixed name. */
+function isIdentifier(segment: string): boolean {
+	return (
+		/^\d+$/.test(segment) ||
+		UUID.test(segment) ||
+		segment.includes("@") ||
+		(/^[0-9a-f]{8,}$/i.test(segment) && /\d/.test(segment)) ||
+		(segment.length >= 16 && /\d/.test(segment) && /[a-z]/i.test(segment)) ||
+		segment.length > 40
+	);
+}
+
+function matchPattern(parts: Array<string>, pattern: string): boolean {
+	const expected = pattern.split("/").filter(Boolean);
+	return (
+		expected.length === parts.length &&
+		expected.every((part, i) => part.startsWith(":") || part === parts[i])
+	);
+}
+
+/**
+ * Turns a path into a stable pattern: `/orders/123` becomes `/orders/:id`.
+ * Identifiers are dropped here, in the browser, so they are never sent.
+ * `patterns` covers readable slugs that can't be detected.
+ */
+export function normalizePath(path: string, patterns: ReadonlyArray<string> = []): string {
+	const parts = (path.split(/[?#]/)[0] ?? "").split("/").filter(Boolean);
+	const custom = patterns.find((pattern) => matchPattern(parts, pattern));
+	if (custom !== undefined) {
+		return custom;
+	}
+	return (
+		"/" +
+		parts
+			.map((part) => {
+				let decoded = part;
+				try {
+					decoded = decodeURIComponent(part);
+				} catch {
+					// Keep the undecodable segment as it is.
+				}
+				return isIdentifier(decoded) ? ":id" : part;
+			})
+			.join("/")
+	);
+}
+
+/** The route of a page. Hash routers (`#/cart`) are included. */
+export function routeOf(
+	location: { pathname: string; hash: string },
+	patterns: ReadonlyArray<string> = [],
+): string {
+	const base = normalizePath(location.pathname, patterns);
+	if (!location.hash.startsWith("#/")) {
+		return base;
+	}
+	return `${base === "/" ? "" : base}/#${normalizePath(location.hash.slice(1), patterns)}`;
+}
+
+export function matchesTarget(target: Target, request: Target): boolean {
+	return (
+		target.origin === request.origin &&
+		(target.path === "*" || (target.path === request.path && target.method === request.method))
+	);
+}
+
+export function targetKey(target: Target): string {
+	return `${target.method} ${target.origin}${target.path}`;
+}

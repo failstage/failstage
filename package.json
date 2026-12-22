@@ -1,0 +1,49 @@
+{
+	"name": "failstage",
+	"version": "0.1.0",
+	"private": true,
+	"homepage": "https://failstage.com",
+	"license": "AGPL-3.0-only AND MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/failstage/failstage.git"
+	},
+	"type": "module",
+	"scripts": {
+		"dev": "npm run sdk && cf dev",
+		"build": "npm run sdk && cf build",
+		"deploy": "npm run sdk && cf deploy",
+		"check": "cf workers types && vp check",
+		"format": "vp fmt",
+		"test": "vp test",
+		"typecheck": "cf workers types && vp check --no-fmt --no-lint",
+		"sdk": "vp build --config vite.sdk.config.ts",
+		"e2e": "playwright test",
+		"start": "workerd serve --experimental -s http=*:8787 --data-dir ./data ."
+	},
+	"dependencies": {
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
+		"workerd": "1.20261217.1"
+	},
+	"devDependencies": {
+		"@cloudflare/oxlint-config": "0.3.0",
+		"@cloudflare/vite-plugin": "^2.0.0",
+		"@cloudflare/vitest-plugin": "^1.8.3",
+		"@playwright/test": "^1.66.1",
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
+		"cf": "^1.3.0",
+		"typescript": "^7.0.2",
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+		"vite-plus": "1.10.0",
+		"vitest": "5.1.2"
+	},
+	"overrides": {
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+		"vitest": "5.1.2"
+	},
+	"engines": {
+		"node": "^22.19.0 || ^24.11.0 || >=26.0.0"
+	}
+}
