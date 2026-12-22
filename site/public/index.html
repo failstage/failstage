@@ -156,52 +156,6 @@
 					</li>
 				</ol>
 			</section>
-
-			<section class="answers">
-				<h2>Questions</h2>
-				<div>
-					<h3>What is Failstage?</h3>
-					<p>
-						Failstage is an open source tool that simulates API outages in a web app. It shows which
-						pages break, which slow down and which cope when a service they call fails.
-					</p>
-				</div>
-				<div>
-					<h3>Does it take down my real services?</h3>
-					<p>
-						No. The script makes requests fail inside the browser sessions you choose. Your servers
-						and everyone else’s sessions are untouched.
-					</p>
-				</div>
-				<div>
-					<h3>Which failures can it simulate?</h3>
-					<p>
-						An unreachable service, an HTTP error such as 503, a slow response, no response at all,
-						an empty response, broken JSON and incomplete data.
-					</p>
-				</div>
-				<div>
-					<h3>What does it record?</h3>
-					<p>
-						Paths, status codes, timings and error messages. It never sends request or response
-						bodies, cookies or what people type. Page pictures have all letters and digits masked.
-					</p>
-				</div>
-				<div>
-					<h3>What can’t it do?</h3>
-					<p>
-						It only sees requests the browser makes with fetch or XMLHttpRequest. It can’t fail
-						calls between your own servers, WebSockets or static files.
-					</p>
-				</div>
-				<div>
-					<h3>Are there other ways to test this?</h3>
-					<p>
-						Yes, and some may suit you better. Our guide compares
-						<a href="/test-api-outages">five ways to test an API outage</a>.
-					</p>
-				</div>
-			</section>
 		</main>
 		<footer>
 			<p>
