@@ -3,11 +3,11 @@ import type { FormEvent } from "react";
 import type { Experiment, Overview, Project } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import { ConfirmButton } from "./menu.tsx";
-import { duration, Empty, JourneyLine, percent, Results } from "./parts.tsx";
+import { duration, Empty, JourneyLine, percent, Results, Loading, CopyButton } from "./parts.tsx";
 
 export function UsageView({ overview }: { overview: Overview | null }) {
 	if (!overview) {
-		return <p className="muted">Loading…</p>;
+		return <Loading />;
 	}
 	if (overview.visits === 0) {
 		return (
@@ -257,7 +257,6 @@ export function SetupView({
 	online: number;
 	onSaved: () => void;
 }) {
-	const [copied, setCopied] = useState(false);
 	const snippet = `<script src="${location.origin}/sdk.js" data-key="${project.key}"></script>`;
 	return (
 		<div className="narrow stack">
@@ -271,18 +270,9 @@ export function SetupView({
 					<code>{snippet}</code>
 				</pre>
 				<div className="row">
-					<button
-						type="button"
-						className="primary"
-						onClick={() => {
-							navigator.clipboard.writeText(snippet).then(
-								() => setCopied(true),
-								() => setCopied(false),
-							);
-						}}
-					>
-						{copied ? "Copied" : "Copy script tag"}
-					</button>
+					<CopyButton text={snippet} className="primary">
+						Copy script tag
+					</CopyButton>
 					<span className="muted" role="status">
 						{online > 0
 							? `Connected: ${online} ${online === 1 ? "session" : "sessions"} online.`

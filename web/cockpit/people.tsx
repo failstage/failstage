@@ -10,6 +10,7 @@ import type {
 } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import { ConfirmButton } from "./menu.tsx";
+import { CopyButton } from "./parts.tsx";
 
 /** Loads a list, and runs changes that reload it afterwards. */
 function useList<T>(path: string) {
@@ -35,7 +36,6 @@ function useList<T>(path: string) {
 }
 
 function CopyLink({ link, about }: { link: string; about: string }) {
-	const [copied, setCopied] = useState(false);
 	return (
 		<div className="stack" style={{ gap: 8 }} role="status">
 			<p>{about}</p>
@@ -43,17 +43,7 @@ function CopyLink({ link, about }: { link: string; about: string }) {
 				<code>{link}</code>
 			</pre>
 			<div>
-				<button
-					type="button"
-					onClick={() => {
-						navigator.clipboard.writeText(link).then(
-							() => setCopied(true),
-							() => setCopied(false),
-						);
-					}}
-				>
-					{copied ? "Copied" : "Copy link"}
-				</button>
+				<CopyButton text={link}>Copy link</CopyButton>
 			</div>
 		</div>
 	);
@@ -141,7 +131,7 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 	const { data, error, change } = useList<Team>(`${base}/team`);
 	const isOwner = workspace.role === "owner";
 	return (
-		<section className="panel narrow">
+		<section className="panel people">
 			<header>
 				<h2>People in {workspace.name}</h2>
 				{workspace.limits.members !== null && (
@@ -323,7 +313,7 @@ function WorkspaceRow({
 export function AdminView() {
 	const { data, error, change } = useList<AdminOverview>("/admin");
 	return (
-		<div className="stack">
+		<div className="stack people">
 			<section className="panel">
 				<header>
 					<h2>Invite a customer</h2>

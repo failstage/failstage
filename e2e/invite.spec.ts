@@ -13,7 +13,6 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	}
 	await admin.getByLabel("Administrator access token").fill(TOKEN);
 	await admin.getByRole("button", { name: "Sign in", exact: true }).click();
-	await admin.getByRole("button", { name: "Account" }).click();
 	await admin.getByRole("link", { name: "Admin" }).click();
 	await admin.getByLabel("Email address to invite").fill(email);
 	await admin.getByRole("button", { name: "Send invitation" }).click();
@@ -53,7 +52,6 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	await expect(customer.getByText("No page visits yet")).toBeVisible();
 	await customer.getByRole("link", { name: "Failstage, start page" }).click();
 	await expect(customer.getByText("Add one line to your page")).toBeVisible();
-	await customer.getByRole("button", { name: "Account" }).click();
 	await expect(customer.getByRole("link", { name: "Admin" })).toHaveCount(0);
 	await customer.getByRole("link", { name: "Team" }).click();
 	await expect(customer.getByText("People in Sam's shop")).toBeVisible();
@@ -63,7 +61,6 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	}
 
 	await admin.reload();
-	await admin.getByRole("button", { name: "Account" }).click();
 	await admin.getByRole("link", { name: "Admin" }).click();
 	const row = admin.getByRole("row").filter({ hasText: email });
 	await row.getByRole("button", { name: "Manage" }).click();

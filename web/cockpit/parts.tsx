@@ -290,3 +290,49 @@ export function Results({ projectId, experiment }: { projectId: string; experime
 		</div>
 	);
 }
+
+/** Holds the page's shape until the first data arrives. */
+export function Loading() {
+	return (
+		<div className="panel loading" role="status">
+			<span className="hidden">Loading</span>
+			<div />
+			<div />
+			<div />
+			<div />
+		</div>
+	);
+}
+
+export function CopyButton({
+	text,
+	className,
+	children,
+}: {
+	text: string;
+	className?: string;
+	children: string;
+}) {
+	const [result, setResult] = useState("");
+	useEffect(() => {
+		if (!result) {
+			return undefined;
+		}
+		const timer = setTimeout(() => setResult(""), 2000);
+		return () => clearTimeout(timer);
+	}, [result]);
+	return (
+		<button
+			type="button"
+			className={className}
+			onClick={() => {
+				navigator.clipboard.writeText(text).then(
+					() => setResult("Copied"),
+					() => setResult("Couldn't copy"),
+				);
+			}}
+		>
+			<span aria-live="polite">{result || children}</span>
+		</button>
+	);
+}

@@ -356,8 +356,8 @@ footer nav {
 }
 
 .legal {
-	max-width: 44em;
-	padding: 56px 0 72px;
+	max-width: calc(44em + 56px);
+	padding-block: 56px 72px;
 	display: grid;
 	gap: 16px;
 }
@@ -373,4 +373,51 @@ footer nav {
 	padding-left: 22px;
 	display: grid;
 	gap: 8px;
+}
+
+.answers {
+	border-top: 2px solid var(--ink);
+	padding: 56px 0 88px;
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 32px 28px;
+}
+.answers h2 {
+	grid-column: 1 / -1;
+}
+.answers p {
+	color: var(--ink-2);
+	font-size: 17px;
+}
+@media (max-width: 900px) {
+	.answers {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+.legal > * {
+	min-width: 0;
+}
+.scroll {
+	overflow-x: auto;
+}
+table {
+	width: 100%;
+	min-width: 560px;
+	border-collapse: collapse;
+	font-size: 17px;
+}
+th,
+td {
+	text-align: left;
+	vertical-align: top;
+	padding: 10px 16px 10px 0;
+	border-bottom: 1px solid #b9cad3;
+}
+.legal :not(pre) > code {
+	font:
+		0.9em ui-monospace,
+		"SF Mono",
+		Menlo,
+		Consolas,
+		monospace;
 }

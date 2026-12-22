@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Account, Project, Workspace } from "../../src/shared/protocol.ts";
@@ -43,42 +44,81 @@ function StopBar({ projectId }: { projectId: string }) {
 	);
 }
 
-/** Names the page for browser tabs, history and screen readers. */
-function PageTitle({ children }: { children: string }) {
+const ICONS = {
+	outages: "M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z",
+	usage: "M3 13.5V9M8 13.5v-11M13 13.5V6",
+	history: "M8 4.5V8l2.5 1.5M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z",
+	setup: "M5 4.5L1.5 8 5 11.5M11 4.5L14.5 8 11 11.5",
+	team: "M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.5 13.5c0-5 9-5 9 0M10.5 2.8a2.5 2.5 0 0 1 0 4.4M12.5 9.8c1.3.6 2 1.8 2 3.7",
+	admin: "M8 1.5l5.5 2v4c0 3.5-2.3 5.7-5.5 7-3.2-1.3-5.5-3.5-5.5-7v-4z",
+};
+
+function NavLink({
+	icon,
+	href,
+	current,
+	children,
+}: {
+	icon: keyof typeof ICONS;
+	href: string;
+	current: boolean;
+	children: string;
+}) {
+	return (
+		<a href={href} aria-current={current ? "page" : undefined}>
+			<svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true">
+				<path d={ICONS[icon]} />
+			</svg>
+			{children}
+		</a>
+	);
+}
+
+/** Shows the page's name, and gives browser tabs and history one too. */
+function PageTitle({
+	name,
+	of,
+	hidden = false,
+	children,
+}: {
+	name: string;
+	of?: string;
+	hidden?: boolean;
+	children?: ReactNode;
+}) {
 	return (
 		<>
-			<title>{`${children} · Failstage`}</title>
-			<h1 className="hidden">{children}</h1>
+			<title>{`${of ? `${name}, ${of}` : name} · Failstage`}</title>
+			<div className={hidden ? "hidden" : "title"}>
+				<h1>{name}</h1>
+				{children}
+			</div>
 		</>
 	);
 }
 
+/** Puts a page next to the sidebar, which marks the project page that is open. */
+type Frame = (page: ProjectPage | null, children: ReactNode) => ReactNode;
+
 function ProjectPages({
 	project,
 	page: chosen,
+	frame,
 	onChanged,
 }: {
 	project: Project;
 	page: ProjectPage | null;
+	frame: Frame;
 	onChanged: () => void;
 }) {
 	const state = useProject(project.id);
 	const isNew = state.overview?.visits === 0;
 	const page = chosen ?? (isNew ? "setup" : "outages");
+	const online = state.sessions.length;
 	const live = state.running.some((e) => e.status === "running");
-	return (
+	return frame(
+		page,
 		<>
-			<nav className="tabs" aria-label="Project">
-				{PROJECT_PAGES.map((name) => (
-					<a
-						key={name}
-						href={projectLink(project.id, name)}
-						aria-current={page === name ? "page" : undefined}
-					>
-						{PAGE_NAMES[name]}
-					</a>
-				))}
-			</nav>
 			{live && <StopBar projectId={project.id} />}
 			{!state.connected && (
 				<div className="alert" role="status">
@@ -92,15 +132,17 @@ function ProjectPages({
 				</div>
 			)}
 			<main>
-				<PageTitle>{`${PAGE_NAMES[page]}, ${project.name}`}</PageTitle>
+				<PageTitle name={PAGE_NAMES[page]} of={project.name}>
+					<span className="online" data-on={online > 0}>
+						{online === 1 ? "1 session online" : `${online} sessions online`}
+					</span>
+				</PageTitle>
 				{page === "outages" && <OutageView projectId={project.id} state={state} />}
 				{page === "usage" && <UsageView overview={state.overview} />}
 				{page === "history" && <HistoryView projectId={project.id} history={state.history} />}
-				{page === "setup" && (
-					<SetupView project={project} online={state.sessions.length} onSaved={onChanged} />
-				)}
+				{page === "setup" && <SetupView project={project} online={online} onSaved={onChanged} />}
 			</main>
-		</>
+		</>,
 	);
 }
 
@@ -120,9 +162,9 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 	const isTeamPage = route.at === "team" && workspace !== undefined;
 	const name = account.email || "Administrator";
 
-	return (
+	const frame: Frame = (page, children) => (
 		<div className="app">
-			<header className="top">
+			<header className="side">
 				<a className="brand" href="#/" aria-label="Failstage, start page">
 					<Logo />
 					<span>Failstage</span>
@@ -165,27 +207,37 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 						))}
 					</Menu>
 				)}
+				<nav aria-label="Main">
+					{project &&
+						PROJECT_PAGES.map((p) => (
+							<NavLink key={p} icon={p} href={projectLink(project.id, p)} current={page === p}>
+								{PAGE_NAMES[p]}
+							</NavLink>
+						))}
+					{project && <hr />}
+					{workspace && (
+						<NavLink icon="team" href={`#/team/${workspace.id}`} current={isTeamPage}>
+							Team
+						</NavLink>
+					)}
+					{account.isAdmin && (
+						<NavLink icon="admin" href="#/admin" current={isAdminPage}>
+							Admin
+						</NavLink>
+					)}
+				</nav>
 				<Menu
 					label="Account"
-					align="end"
 					button={
-						<span className="avatar" aria-hidden="true">
-							{name.slice(0, 1).toUpperCase()}
-						</span>
+						<>
+							<span className="avatar" aria-hidden="true">
+								{name.slice(0, 1).toUpperCase()}
+							</span>
+							<span className="name">{name}</span>
+						</>
 					}
 				>
 					<p>{name}</p>
-					{workspace && (
-						<MenuLink href={`#/team/${workspace.id}`} current={isTeamPage}>
-							Team
-						</MenuLink>
-					)}
-					{account.isAdmin && (
-						<MenuLink href="#/admin" current={isAdminPage}>
-							Admin
-						</MenuLink>
-					)}
-					<hr />
 					<button
 						type="button"
 						onClick={() => {
@@ -197,51 +249,72 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 					</button>
 				</Menu>
 			</header>
-			{isAdminPage ? (
-				<main>
-					<PageTitle>Admin</PageTitle>
-					<AdminView />
-				</main>
-			) : isTeamPage ? (
-				<main>
-					<PageTitle>{`Team, ${workspace.name}`}</PageTitle>
-					<TeamView key={workspace.id} workspace={workspace} account={account} />
-				</main>
-			) : project ? (
-				<ProjectPages
-					key={project.id}
-					project={project}
-					page={route.at === "project" ? route.page : null}
-					onChanged={() => void reload()}
-				/>
-			) : workspace ? (
-				<main className="narrow">
-					<PageTitle>New project</PageTitle>
-					<ProjectForm
-						key={workspace.id}
-						project={null}
-						path={`/workspaces/${workspace.id}/projects`}
-						onSaved={(created) => {
-							void reload().then(() => {
-								if (created) {
-									location.hash = projectLink(created.id);
-								}
-							});
-						}}
-					/>
-				</main>
-			) : (
-				<main className="narrow">
-					<PageTitle>No workspace</PageTitle>
-					<p>
-						{account.workspaces.length > 0
-							? "This workspace is suspended. Contact the person who invited you."
-							: "You're not in a workspace any more. Ask for a new invitation."}
-					</p>
-				</main>
-			)}
-			<Footer />
+			<div className="body">
+				{children}
+				<Footer />
+			</div>
 		</div>
+	);
+
+	if (isAdminPage) {
+		return frame(
+			null,
+			<main>
+				<PageTitle name="Admin" />
+				<AdminView />
+			</main>,
+		);
+	}
+	if (isTeamPage) {
+		return frame(
+			null,
+			<main>
+				<PageTitle name="Team" of={workspace.name} />
+				<TeamView key={workspace.id} workspace={workspace} account={account} />
+			</main>,
+		);
+	}
+	if (project) {
+		return (
+			<ProjectPages
+				key={project.id}
+				project={project}
+				page={route.at === "project" ? route.page : null}
+				frame={frame}
+				onChanged={() => void reload()}
+			/>
+		);
+	}
+	if (workspace) {
+		return frame(
+			null,
+			<main className="narrow">
+				<PageTitle name="New project" hidden />
+				<ProjectForm
+					key={workspace.id}
+					project={null}
+					path={`/workspaces/${workspace.id}/projects`}
+					onSaved={(created) => {
+						void reload().then(() => {
+							if (created) {
+								location.hash = projectLink(created.id);
+							}
+						});
+					}}
+				/>
+			</main>,
+		);
+	}
+	return frame(
+		null,
+		<main className="narrow">
+			<PageTitle name="No workspace" />
+			<p>
+				{account.workspaces.length > 0
+					? "This workspace is suspended. Contact the person who invited you."
+					: "You're not in a workspace any more. Ask for a new invitation."}
+			</p>
+		</main>,
 	);
 }
 

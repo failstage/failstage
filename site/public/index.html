@@ -3,12 +3,14 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<title>Failstage: see what your web app does when an API goes down</title>
+		<title>Failstage: simulate API outages in your web app</title>
 		<meta
 			name="description"
-			content="Add one script tag, take a service down in your own browser, and see what breaks. Open source, for staging."
+			content="See what your web app does when an API goes down. Add one script tag, take a service down in your own browser, and see which pages break. Open source."
 		/>
 		<link rel="canonical" href="https://failstage.com/" />
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="Failstage" />
 		<meta property="og:title" content="What does your app do when an API goes down?" />
 		<meta
 			property="og:description"
@@ -16,11 +18,57 @@
 		/>
 		<meta property="og:url" content="https://failstage.com/" />
 		<meta property="og:image" content="https://failstage.com/share.png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta
+			property="og:image:alt"
+			content="A sample shop with a switch for each service, showing what breaks when one is off"
+		/>
 		<meta name="twitter:card" content="summary_large_image" />
 		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
 		<link rel="preload" href="/bricolage.woff2" as="font" type="font/woff2" crossorigin />
 		<link rel="stylesheet" href="/style.css" />
 		<script type="module" src="/demo.js"></script>
+		<script type="application/ld+json">
+			{
+				"@context": "https://schema.org",
+				"@graph": [
+					{
+						"@type": "Organization",
+						"@id": "https://failstage.com/#org",
+						"name": "Failstage",
+						"url": "https://failstage.com/",
+						"logo": "https://failstage.com/icon.svg",
+						"sameAs": ["https://github.com/failstage", "https://www.npmjs.com/org/failstage"]
+					},
+					{
+						"@type": "WebSite",
+						"name": "Failstage",
+						"url": "https://failstage.com/",
+						"publisher": {
+							"@id": "https://failstage.com/#org"
+						}
+					},
+					{
+						"@type": "SoftwareApplication",
+						"name": "Failstage",
+						"url": "https://failstage.com/",
+						"description": "Open source tool that simulates API outages in chosen browser sessions and shows which pages of a web app break.",
+						"applicationCategory": "DeveloperApplication",
+						"operatingSystem": "Web browser",
+						"license": "https://www.gnu.org/licenses/agpl-3.0.html",
+						"offers": {
+							"@type": "Offer",
+							"price": "0",
+							"priceCurrency": "USD"
+						},
+						"publisher": {
+							"@id": "https://failstage.com/#org"
+						}
+					}
+				]
+			}
+		</script>
 	</head>
 	<body>
 		<header>
@@ -108,6 +156,52 @@
 					</li>
 				</ol>
 			</section>
+
+			<section class="answers">
+				<h2>Questions</h2>
+				<div>
+					<h3>What is Failstage?</h3>
+					<p>
+						Failstage is an open source tool that simulates API outages in a web app. It shows which
+						pages break, which slow down and which cope when a service they call fails.
+					</p>
+				</div>
+				<div>
+					<h3>Does it take down my real services?</h3>
+					<p>
+						No. The script makes requests fail inside the browser sessions you choose. Your servers
+						and everyone else’s sessions are untouched.
+					</p>
+				</div>
+				<div>
+					<h3>Which failures can it simulate?</h3>
+					<p>
+						An unreachable service, an HTTP error such as 503, a slow response, no response at all,
+						an empty response, broken JSON and incomplete data.
+					</p>
+				</div>
+				<div>
+					<h3>What does it record?</h3>
+					<p>
+						Paths, status codes, timings and error messages. It never sends request or response
+						bodies, cookies or what people type. Page pictures have all letters and digits masked.
+					</p>
+				</div>
+				<div>
+					<h3>What can’t it do?</h3>
+					<p>
+						It only sees requests the browser makes with fetch or XMLHttpRequest. It can’t fail
+						calls between your own servers, WebSockets or static files.
+					</p>
+				</div>
+				<div>
+					<h3>Are there other ways to test this?</h3>
+					<p>
+						Yes, and some may suit you better. Our guide compares
+						<a href="/test-api-outages">five ways to test an API outage</a>.
+					</p>
+				</div>
+			</section>
 		</main>
 		<footer>
 			<p>
@@ -116,6 +210,7 @@
 			</p>
 			<nav>
 				<a href="https://github.com/failstage/failstage#readme">Read the docs</a>
+				<a href="/test-api-outages">Testing API outages</a>
 				<a href="/terms">Terms</a>
 				<a href="/privacy">Privacy policy</a>
 			</nav>

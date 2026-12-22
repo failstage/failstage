@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>How to test what your web app does when an API goes down</title>
+		<meta
+			name="description"
+			content="Five ways to simulate an API outage in a web app, from browser DevTools to Playwright and proxies, and what to check on each page."
+		/>
+		<link rel="canonical" href="https://failstage.com/test-api-outages" />
+		<meta property="og:type" content="article" />
+		<meta property="og:site_name" content="Failstage" />
+		<meta property="og:title" content="How to test what your web app does when an API goes down" />
+		<meta
+			property="og:description"
+			content="Five ways to simulate an API outage in a web app, from browser DevTools to Playwright and proxies, and what to check on each page."
+		/>
+		<meta property="og:url" content="https://failstage.com/test-api-outages" />
+		<meta property="og:image" content="https://failstage.com/share.png" />
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<header>
+			<a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" />Failstage</a>
+		</header>
+		<main class="legal">
+			<h1>How to test what your web app does when an API goes down</h1>
+			<p>By Failstage. Last updated 22 December 2026.</p>
+			<p>
+				Make one request fail at a time, in a real browser, and look at the page. For a single
+				request, your browser’s DevTools are enough. To keep a failure from coming back, write a
+				Playwright test. To find out which pages depend on a service in the first place, use a tool
+				that records it.
+			</p>
+
+			<h2>Five ways to simulate an outage</h2>
+			<div class="scroll">
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">Way</th>
+							<th scope="col">Good for</th>
+							<th scope="col">Falls short when</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr>
+							<th scope="row">Browser DevTools</th>
+							<td>A quick look at one page, with nothing to install</td>
+							<td>You want to repeat it or share it</td>
+						</tr>
+						<tr>
+							<th scope="row">Playwright or Cypress</th>
+							<td>Checking known failures on every change</td>
+							<td>You don’t know yet what to test</td>
+						</tr>
+						<tr>
+							<th scope="row">Mock Service Worker</th>
+							<td>Building error states before the API exists</td>
+							<td>You want to test against real services</td>
+						</tr>
+						<tr>
+							<th scope="row">A proxy such as Toxiproxy</th>
+							<td>Slow or cut connections, also between servers</td>
+							<td>You can’t change where traffic goes</td>
+						</tr>
+						<tr>
+							<th scope="row">Failstage</th>
+							<td>Finding which pages an outage hits on a running staging site</td>
+							<td>The request is made by a server, not the browser</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+
+			<h2>Fail one request in Playwright</h2>
+			<p>This makes the reviews service unreachable, then checks that people can still buy.</p>
+			<pre><code>test("the product page works without reviews", async ({ page }) =&gt; {
+  await page.route("**/api/reviews/**", (route) =&gt; route.abort());
+  await page.goto("/products/1");
+  await expect(page.getByRole("button", { name: "Buy now" })).toBeEnabled();
+});</code></pre>
+			<p>
+				To return an error instead, use <code>route.fulfill({ status: 503 })</code>. Test both: code
+				that handles an error status often forgets a request that is rejected outright.
+			</p>
+
+			<h2>Failures worth trying</h2>
+			<ul>
+				<li>
+					<strong>Unreachable.</strong> The request is rejected, so <code>fetch</code> throws.
+				</li>
+				<li>
+					<strong>An HTTP error.</strong> <code>fetch</code> does not throw on a 503. Code that
+					skips <code>response.ok</code> carries on with the wrong data.
+				</li>
+				<li><strong>Slow, or no answer.</strong> Without a timeout, a spinner can stay forever.</li>
+				<li>
+					<strong>Empty or broken JSON.</strong> Parsing throws, often outside the error handling.
+				</li>
+				<li>
+					<strong>Missing fields.</strong> One undefined value can take down a whole React tree.
+				</li>
+			</ul>
+
+			<h2>What to check on the page</h2>
+			<ul>
+				<li>Can people still do the main thing they came for?</li>
+				<li>Does the page say what is missing, and offer a way to try again?</li>
+				<li>Does one failed part leave the rest of the page standing?</li>
+				<li>Does the app stop retrying, or does it flood a service that is already struggling?</li>
+				<li>Does it recover when the service is back, without a reload?</li>
+			</ul>
+
+			<h2>Where to start</h2>
+			<p>
+				List the services your most important page calls, and fail them one by one. Start with those
+				that shouldn’t matter, such as reviews, suggestions and analytics. An outage there should
+				never stop a purchase, and it’s often the one nobody tested.
+			</p>
+			<p>
+				<a href="/">Failstage</a> makes that list for you, by recording which pages call which
+				endpoints. It is open source and we make it, so weigh our view of it accordingly.
+			</p>
+		</main>
+		<footer>
+			<nav>
+				<a href="/">Failstage</a>
+				<a href="https://github.com/failstage/failstage">GitHub</a>
+				<a href="/terms">Terms</a>
+				<a href="/privacy">Privacy policy</a>
+			</nav>
+		</footer>
+		<script
+			type="module"
+			src="https://static.cloudflareinsights.com/beacon.min.js"
+			data-cf-beacon='{"token": "d279f9b1673a4005979da70a848233da"}'
+		></script>
+	</body>
+</html>

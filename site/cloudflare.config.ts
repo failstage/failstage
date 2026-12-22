@@ -6,5 +6,6 @@ export default defineConfig({
 		name: "failstage-site",
 		compatibilityDate: "2026-12-17",
 		domains: ["failstage.com"],
+		assets: { notFoundHandling: "404-page" },
 	},
 });

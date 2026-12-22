@@ -26,6 +26,7 @@ import {
 	Results,
 	Route,
 	Status,
+	Loading,
 } from "./parts.tsx";
 
 const MAX_COLUMNS = 8;
@@ -491,7 +492,7 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 	}, [projectId, targets]);
 
 	if (!overview) {
-		return <p className="muted">Loading…</p>;
+		return <Loading />;
 	}
 	return (
 		<div className="columns">

@@ -43,12 +43,10 @@ function useDismiss(open: boolean, close: () => void) {
 export function Menu({
 	label,
 	button,
-	align = "start",
 	children,
 }: {
 	label: string;
 	button: ReactNode;
-	align?: "start" | "end";
 	children: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
@@ -92,7 +90,7 @@ export function Menu({
 				<Chevron />
 			</button>
 			{open && (
-				<div id={id} className="pop" data-align={align} onClick={() => setOpen(false)}>
+				<div id={id} className="pop" onClick={() => setOpen(false)}>
 					{children}
 				</div>
 			)}
