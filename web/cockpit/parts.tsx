@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type {
 	Experiment,
 	Fault,
@@ -66,6 +67,25 @@ export function Status({ severity }: { severity: Severity }) {
 	);
 }
 
+/** Lets long page paths wrap after a slash and not in the middle of a word. */
+export function Route({ path }: { path: string }) {
+	return path.split(/(?<=\/)/).map((part, i) => (
+		<Fragment key={i}>
+			{part}
+			<wbr />
+		</Fragment>
+	));
+}
+
+export function Empty({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<div className="empty">
+			<h3>{title}</h3>
+			<p className="muted">{children}</p>
+		</div>
+	);
+}
+
 export function Meter({ value }: { value: number }) {
 	return (
 		<span className="meter">
@@ -91,9 +111,9 @@ export function JourneyLine({
 			{journey.steps.map((step, i) => (
 				<span key={step} className="row" style={{ gap: 6 }}>
 					{i > 0 && (
-						<span className="muted" aria-hidden="true">
-							→
-						</span>
+						<svg className="arrow" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+							<path d="M2.5 8h11M9.5 4l4 4-4 4" />
+						</svg>
 					)}
 					<span
 						className="step mono"

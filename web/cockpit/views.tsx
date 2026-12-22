@@ -2,14 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import type { Experiment, Overview, Project } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
-import {
-	describeFault,
-	describeTargets,
-	duration,
-	JourneyLine,
-	percent,
-	Results,
-} from "./parts.tsx";
+import { duration, Empty, JourneyLine, percent, Results } from "./parts.tsx";
 
 export function UsageView({ overview }: { overview: Overview | null }) {
 	if (!overview) {
@@ -17,7 +10,9 @@ export function UsageView({ overview }: { overview: Overview | null }) {
 	}
 	if (overview.visits === 0) {
 		return (
-			<p className="muted">No page visits recorded yet. They appear here as people use your app.</p>
+			<div className="panel">
+				<Empty title="No page visits yet">They appear here as people use your app.</Empty>
+			</div>
 		);
 	}
 	return (
@@ -120,9 +115,11 @@ export function HistoryView({
 	const open = done.find((e) => e.id === openId) ?? done[0];
 	if (!open) {
 		return (
-			<p className="muted">
-				No finished outages yet. Results are kept here so you can compare fixes.
-			</p>
+			<div className="panel">
+				<Empty title="No finished outages yet">
+					Start one under Outages. Results are kept here for 30 days, so you can compare fixes.
+				</Empty>
+			</div>
 		);
 	}
 	return (
@@ -142,7 +139,7 @@ export function HistoryView({
 						</thead>
 						<tbody>
 							{done.map((e) => (
-								<tr key={e.id}>
+								<tr key={e.id} data-on={e.id === open.id}>
 									<td>
 										<button
 											type="button"
@@ -166,9 +163,7 @@ export function HistoryView({
 			<section className="panel">
 				<header>
 					<h2>{open.name}</h2>
-					<span className="muted">
-						{describeTargets(open.targets)} · {describeFault(open.fault)}
-					</span>
+					<span className="muted">{new Date(open.startedAt).toLocaleString()}</span>
 				</header>
 				<Results key={open.id} projectId={projectId} experiment={open} />
 			</section>
@@ -228,6 +223,7 @@ export function ProjectForm({
 				{project && (
 					<button
 						type="button"
+						className="danger-quiet end"
 						onClick={() => {
 							if (confirm(`Delete ${project.name} and all its history? This can't be undone.`)) {
 								call(path, "DELETE").then(

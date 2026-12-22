@@ -6,12 +6,36 @@ import { ApiError, call, errorText } from "./api.ts";
 import { useProject } from "./live.ts";
 import { OutageView } from "./outage.tsx";
 import { AdminView, TeamView } from "./people.tsx";
-import { OpenLink, SignIn, SourceLink, takeLink } from "./sign-in.tsx";
+import { Brand, Footer, OpenLink, SignIn, takeLink } from "./sign-in.tsx";
 import { HistoryView, ProjectForm, SetupView, UsageView } from "./views.tsx";
 import "./styles.css";
 
 type Page = "Outages" | "Usage" | "History" | "Setup" | "Team" | "Admin";
 const PROJECT_PAGES: Array<Page> = ["Outages", "Usage", "History", "Setup"];
+
+/** Stays in view while scrolling, so an outage can always be stopped. */
+function StopBar({ projectId }: { projectId: string }) {
+	const [error, setError] = useState("");
+	return (
+		<div className="alert stop">
+			<span role={error ? "alert" : "status"}>
+				{error ? `${error} The outage still ends at its time limit.` : "An outage is running."}
+			</span>
+			<button
+				type="button"
+				className="danger"
+				onClick={() => {
+					setError("");
+					call(`/projects/${projectId}/stop`, "POST", {}).catch((error_: unknown) =>
+						setError(errorText(error_)),
+					);
+				}}
+			>
+				Stop outage
+			</button>
+		</div>
+	);
+}
 
 function ProjectPages({
 	project,
@@ -32,24 +56,10 @@ function ProjectPages({
 	return (
 		<>
 			{header(page)}
-			{(live || !state.connected) && (
-				<div className="alert">
-					{!state.connected && <span role="status">Reconnecting…</span>}
-					{live && (
-						<>
-							<span>An outage is running.</span>
-							<button
-								type="button"
-								className="danger"
-								onClick={() => {
-									// If this fails, outages still end on their own timer.
-									call(`/projects/${project.id}/stop`, "POST", {}).catch(() => {});
-								}}
-							>
-								Stop everything
-							</button>
-						</>
-					)}
+			{live && <StopBar projectId={project.id} />}
+			{!state.connected && (
+				<div className="alert" role="status">
+					Reconnecting…
 				</div>
 			)}
 			{(state.overview?.dropped ?? 0) > 0 && (
@@ -89,7 +99,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 	const elsewhere = page === "Team" || page === "Admin";
 	const header = (current: Page | null) => (
 		<header className="top">
-			<h1>Failstage</h1>
+			<Brand />
 			{workspace && (
 				<select
 					aria-label="Project"
@@ -116,6 +126,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 					<button
 						key={name}
 						type="button"
+						className={name === "Team" ? "apart" : undefined}
 						aria-current={current === name ? "page" : undefined}
 						onClick={() => setPage(name)}
 					>
@@ -123,8 +134,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 					</button>
 				))}
 			</nav>
-			<SourceLink />
-			<span className="muted">{account.email || "Administrator"}</span>
+			<span className="who">{account.email || "Administrator"}</span>
 			<button
 				type="button"
 				onClick={() => {
@@ -137,7 +147,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 	);
 
 	return (
-		<>
+		<div className="app">
 			{!project || elsewhere ? header(page) : null}
 			{page === "Admin" && (
 				<main>
@@ -178,7 +188,8 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 					</p>
 				</main>
 			)}
-		</>
+			<Footer />
+		</div>
 	);
 }
 

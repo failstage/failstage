@@ -17,10 +17,12 @@ import {
 	describeFault,
 	describeTargets,
 	duration,
+	Empty,
 	JourneyLine,
 	Meter,
 	percent,
 	Results,
+	Route,
 	Status,
 } from "./parts.tsx";
 
@@ -50,7 +52,7 @@ function DependencyMatrix({
 						<th>Last test</th>
 						{columns.map((r) => (
 							<th key={r.route} className="route mono" title={`${percent(r.traffic)} of visits`}>
-								{r.route}
+								<Route path={r.route} />
 							</th>
 						))}
 					</tr>
@@ -193,14 +195,13 @@ function Countdown({ until }: { until: number }) {
 	}, []);
 	const left = Math.max(0, Math.ceil((until - now) / 1000));
 	return (
-		<span className="num">
+		<span className="num countdown">
 			{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} left
 		</span>
 	);
 }
 
 function Running({ projectId, experiment }: { projectId: string; experiment: Experiment }) {
-	const [error, setError] = useState("");
 	const live = experiment.status === "running";
 	return (
 		<section className={`panel ${live ? "running" : ""}`} aria-label="Outage in progress">
@@ -213,29 +214,11 @@ function Running({ projectId, experiment }: { projectId: string; experiment: Exp
 					</span>
 				</div>
 				{live ? (
-					<div className="row">
-						<Countdown until={experiment.endsAt} />
-						<button
-							type="button"
-							className="danger"
-							onClick={() => {
-								call(`/projects/${projectId}/stop`, "POST", { id: experiment.id }).catch(
-									(error_: unknown) => setError(errorText(error_)),
-								);
-							}}
-						>
-							Stop outage
-						</button>
-					</div>
+					<Countdown until={experiment.endsAt} />
 				) : (
 					<span className="muted">Outage over. Collecting the last events…</span>
 				)}
 			</header>
-			{error && (
-				<p className="error" role="alert">
-					{error}
-				</p>
-			)}
 			<Results projectId={projectId} experiment={experiment} />
 		</section>
 	);
@@ -512,9 +495,9 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 						</span>
 					</header>
 					{overview.endpoints.length === 0 ? (
-						<p className="muted">
-							No requests recorded yet. Click through your app and they will appear here.
-						</p>
+						<Empty title="No requests recorded yet">
+							Add the script under Setup, then click through your app. Its requests appear here.
+						</Empty>
 					) : (
 						<DependencyMatrix
 							endpoints={overview.endpoints}

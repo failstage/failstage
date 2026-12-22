@@ -273,7 +273,7 @@ function WorkspaceRow({
 										</button>
 										<button
 											type="button"
-											className="danger"
+											className="danger-quiet end"
 											onClick={() => {
 												if (
 													confirm(

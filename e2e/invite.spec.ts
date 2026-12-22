@@ -7,6 +7,10 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	const email = `sam-${Date.now()}@example.com`;
 	const admin = await (await browser.newContext()).newPage();
 	await admin.goto("/");
+	if (shots) {
+		await admin.getByLabel("Administrator access token").waitFor();
+		await admin.screenshot({ path: `${shots}/0-sign-in.png` });
+	}
 	await admin.getByLabel("Administrator access token").fill(TOKEN);
 	await admin.getByRole("button", { name: "Sign in", exact: true }).click();
 	await admin.getByRole("button", { name: "Admin" }).click();

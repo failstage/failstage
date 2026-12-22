@@ -6,11 +6,12 @@ import { call, errorText } from "./api.ts";
 /** AGPL asks for this link. If you change Failstage, point it at your version. */
 const SOURCE_URL = "https://github.com/failstage/failstage";
 
-export function SourceLink() {
+export function Brand() {
 	return (
-		<a className="muted" href={SOURCE_URL} target="_blank" rel="noreferrer">
-			Source code
-		</a>
+		<h1 className="brand">
+			<img src="/icon.svg" alt="" width="26" height="26" />
+			Failstage
+		</h1>
 	);
 }
 
@@ -24,21 +25,38 @@ function useConfig(): PublicConfig | null {
 	return config;
 }
 
-/** Shown only if whoever runs this server has set these links. */
-function Legal({ config }: { config: PublicConfig | null }) {
+/** Terms and privacy appear only if whoever runs this server has set them. */
+export function Footer() {
+	const config = useConfig();
+	const links = [
+		["Terms", config?.termsUrl],
+		["Privacy policy", config?.privacyUrl],
+		["Source code", SOURCE_URL],
+	] as const;
 	return (
-		<>
-			{config?.termsUrl && (
-				<a href={config.termsUrl} target="_blank" rel="noreferrer">
-					Terms
-				</a>
+		<footer className="foot">
+			{links.map(
+				([label, url]) =>
+					url && (
+						<a key={label} href={url} target="_blank" rel="noreferrer">
+							{label}
+						</a>
+					),
 			)}
-			{config?.privacyUrl && (
-				<a href={config.privacyUrl} target="_blank" rel="noreferrer">
-					Privacy policy
-				</a>
-			)}
-		</>
+		</footer>
+	);
+}
+
+/** The page around everything that works without being signed in. */
+function Entrance({ children }: { children: ReactNode }) {
+	return (
+		<div className="entrance">
+			<main>
+				<Brand />
+				{children}
+			</main>
+			<Footer />
+		</div>
 	);
 }
 
@@ -58,14 +76,12 @@ function Card({ onSubmit, children }: { onSubmit: () => Promise<void>; children:
 	}
 	return (
 		<form className="panel signin" onSubmit={submit} aria-busy={busy}>
-			<h1>Failstage</h1>
 			{children}
 			{error && (
 				<p className="error" role="alert">
 					{error}
 				</p>
 			)}
-			<SourceLink />
 		</form>
 	);
 }
@@ -79,6 +95,7 @@ function AdminForm({ onDone }: { onDone: () => void }) {
 				onDone();
 			}}
 		>
+			<h2>Sign in as administrator</h2>
 			<label className="field">
 				<span>Administrator access token</span>
 				<input
@@ -108,11 +125,13 @@ function EmailForm() {
 		>
 			{sent ? (
 				<p role="status">
+					<strong className="lead">Check your inbox</strong>
 					If <strong>{email}</strong> has an account, a sign-in link is on its way. It expires in 15
 					minutes.
 				</p>
 			) : (
 				<>
+					<h2>Sign in</h2>
 					<label className="field">
 						<span>Email</span>
 						<input
@@ -141,7 +160,7 @@ export function SignIn({ onDone }: { onDone: () => void }) {
 	}
 	const { email } = config;
 	return (
-		<>
+		<Entrance>
 			{email && !asAdmin ? <EmailForm /> : <AdminForm onDone={onDone} />}
 			<p className="below">
 				{email ? (
@@ -152,10 +171,7 @@ export function SignIn({ onDone }: { onDone: () => void }) {
 					<span className="muted">Not the administrator? Ask them for a sign-in link.</span>
 				)}
 			</p>
-			<p className="below row legal">
-				<Legal config={config} />
-			</p>
-		</>
+		</Entrance>
 	);
 }
 
@@ -190,13 +206,15 @@ export function OpenLink({ link, onDone }: { link: OpenedLink; onDone: () => voi
 	}, [link]);
 	if (problem) {
 		return (
-			<div className="panel signin">
-				<h1>Failstage</h1>
-				<p role="alert">{problem}</p>
-				<button type="button" onClick={onDone}>
-					Go to Failstage
-				</button>
-			</div>
+			<Entrance>
+				<div className="panel signin">
+					<h2>This link can&apos;t be used</h2>
+					<p role="alert">{problem}</p>
+					<button type="button" className="primary" onClick={onDone}>
+						Go to sign-in
+					</button>
+				</div>
+			</Entrance>
 		);
 	}
 	if (!info) {
@@ -205,42 +223,48 @@ export function OpenLink({ link, onDone }: { link: OpenedLink; onDone: () => voi
 	const isLogin = link.kind === "login";
 	const isNew = !isLogin && info.workspace === null;
 	return (
-		<Card
-			onSubmit={async () => {
-				await call(isLogin ? "/auth/login" : "/auth/accept", "POST", {
-					token: link.token,
-					workspaceName,
-				});
-				onDone();
-			}}
-		>
-			<p>
-				{isLogin && "Sign in as "}
-				{isNew && "Create a workspace for "}
-				{!isLogin && !isNew && `Join ${info.workspace} as `}
-				<strong>{info.email}</strong>.
-			</p>
-			{isNew && (
-				<label className="field">
-					<span>Workspace name</span>
-					<input
-						required
-						maxLength={60}
-						placeholder="Your company or team"
-						value={workspaceName}
-						onChange={(e) => setWorkspaceName(e.target.value)}
-					/>
-				</label>
-			)}
-			<button type="submit" className="primary">
-				{isLogin ? "Sign in" : "Accept invitation"}
-			</button>
-			{!isLogin && config?.termsUrl && (
-				<p className="muted">By accepting, you agree to the terms.</p>
-			)}
-			<div className="row">
-				<Legal config={config} />
-			</div>
-		</Card>
+		<Entrance>
+			<Card
+				onSubmit={async () => {
+					await call(isLogin ? "/auth/login" : "/auth/accept", "POST", {
+						token: link.token,
+						workspaceName,
+					});
+					onDone();
+				}}
+			>
+				<h2>{isLogin ? "Sign in" : "You're invited"}</h2>
+				<p>
+					{isLogin && "Sign in as "}
+					{isNew && "Create a workspace for "}
+					{!isLogin && !isNew && `Join ${info.workspace} as `}
+					<strong>{info.email}</strong>.
+				</p>
+				{isNew && (
+					<label className="field">
+						<span>Workspace name</span>
+						<input
+							required
+							maxLength={60}
+							placeholder="Your company or team"
+							value={workspaceName}
+							onChange={(e) => setWorkspaceName(e.target.value)}
+						/>
+					</label>
+				)}
+				<button type="submit" className="primary">
+					{isLogin ? "Sign in" : "Accept invitation"}
+				</button>
+				{!isLogin && config?.termsUrl && (
+					<p className="muted small">
+						By accepting, you agree to the{" "}
+						<a href={config.termsUrl} target="_blank" rel="noreferrer">
+							terms
+						</a>
+						.
+					</p>
+				)}
+			</Card>
+		</Entrance>
 	);
 }

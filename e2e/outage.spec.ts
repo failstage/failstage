@@ -7,6 +7,14 @@ const shots = process.env["SHOTS"];
 async function shoot(page: Page, name: string) {
 	if (shots) {
 		await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+		const size = page.viewportSize()!;
+		await page.setViewportSize({ width: 390, height: 800 });
+		await page.emulateMedia({ colorScheme: "dark" });
+		// Pictures of pages are redrawn at their new size.
+		await page.waitForTimeout(500);
+		await page.screenshot({ path: `${shots}/${name}-phone-dark.png`, fullPage: true });
+		await page.emulateMedia({ colorScheme: "light" });
+		await page.setViewportSize(size);
 	}
 }
 
