@@ -126,11 +126,69 @@ function Invites({
 	));
 }
 
-export function TeamView({ workspace, account }: { workspace: Workspace; account: Account }) {
+function RenameForm({
+	workspace,
+	onRenamed,
+}: {
+	workspace: Workspace;
+	onRenamed: () => Promise<void>;
+}) {
+	const [name, setName] = useState(workspace.name);
+	const [message, setMessage] = useState("");
+	const [error, setError] = useState("");
+	async function save(event: FormEvent) {
+		event.preventDefault();
+		setMessage("");
+		setError("");
+		try {
+			await call(`/workspaces/${workspace.id}`, "PUT", { name });
+			await onRenamed();
+			setMessage("Saved.");
+		} catch (error_) {
+			setError(errorText(error_));
+		}
+	}
+	return (
+		<form className="panel people" onSubmit={save}>
+			<h2>Workspace name</h2>
+			<p className="muted">
+				Shown to everyone in this workspace, and to people you invite. Your company or team works
+				well.
+			</p>
+			<div className="row">
+				<input
+					required
+					maxLength={60}
+					aria-label="Workspace name"
+					style={{ width: 280 }}
+					value={name}
+					onChange={(e) => setName(e.target.value)}
+				/>
+				<button type="submit">Rename</button>
+				{message && <span role="status">{message}</span>}
+			</div>
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+		</form>
+	);
+}
+
+export function TeamView({
+	workspace,
+	account,
+	onRenamed,
+}: {
+	workspace: Workspace;
+	account: Account;
+	onRenamed: () => Promise<void>;
+}) {
 	const base = `/workspaces/${workspace.id}`;
 	const { data, error, change } = useList<Team>(`${base}/team`);
 	const isOwner = workspace.role === "owner";
-	return (
+	const people = (
 		<section className="panel people">
 			<header>
 				<h2>People in {workspace.name}</h2>
@@ -145,18 +203,44 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 							<td>{m.email || "Administrator"}</td>
 							<td className="muted">{m.role === "owner" ? "Owner" : "Member"}</td>
 							<td className="num">
-								{isOwner && m.userId !== account.userId && (
-									<ConfirmButton
-										className="link"
-										title={`Remove ${m.email}?`}
-										text={`They lose access to ${workspace.name} right away. You can invite them again.`}
-										action="Remove"
-										onConfirm={() =>
-											void change(() => call(`${base}/members/${m.userId}`, "DELETE"))
-										}
-									>
-										Remove
-									</ConfirmButton>
+								{isOwner && m.userId !== account.userId && m.email && (
+									<div className="row" style={{ justifyContent: "flex-end", gap: 16 }}>
+										<ConfirmButton
+											className="link"
+											title={
+												m.role === "owner"
+													? `Make ${m.email} a member?`
+													: `Make ${m.email} an owner?`
+											}
+											text={
+												m.role === "owner"
+													? "They can no longer invite or remove people, or delete projects."
+													: "They can invite and remove people, including you, and delete projects."
+											}
+											action={m.role === "owner" ? "Make member" : "Make owner"}
+											onConfirm={() =>
+												void change(() =>
+													call(`${base}/members/${m.userId}`, "PUT", {
+														role: m.role === "owner" ? "member" : "owner",
+													}),
+												)
+											}
+										>
+											{m.role === "owner" ? "Make member" : "Make owner"}
+										</ConfirmButton>
+
+										<ConfirmButton
+											className="link"
+											title={`Remove ${m.email}?`}
+											text={`They lose access to ${workspace.name} right away. You can invite them again.`}
+											action="Remove"
+											onConfirm={() =>
+												void change(() => call(`${base}/members/${m.userId}`, "DELETE"))
+											}
+										>
+											Remove
+										</ConfirmButton>
+									</div>
 								)}
 							</td>
 						</tr>
@@ -170,7 +254,13 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 				</tbody>
 			</table>
 			{isOwner ? (
-				<InviteForm path={`${base}/invites`} button="Invite teammate" change={change} />
+				<>
+					<p className="muted">
+						People you invite here join {workspace.name} and can use all its projects.
+						{account.isAdmin && " To give a customer their own workspace, invite them under Admin."}
+					</p>
+					<InviteForm path={`${base}/invites`} button="Invite teammate" change={change} />
+				</>
 			) : (
 				<p className="muted">Only an owner can invite people.</p>
 			)}
@@ -180,6 +270,12 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 				</p>
 			)}
 		</section>
+	);
+	return (
+		<div className="stack">
+			{people}
+			{isOwner && <RenameForm workspace={workspace} onRenamed={onRenamed} />}
+		</div>
 	);
 }
 
@@ -277,7 +373,7 @@ function WorkspaceRow({
 							{workspace.members
 								.filter((m) => m.email)
 								.map((m) => (
-									<div key={m.userId}>
+									<div key={m.userId} className="row">
 										<button
 											type="button"
 											className="link"
@@ -294,6 +390,19 @@ function WorkspaceRow({
 										>
 											Create sign-in link for {m.email}
 										</button>
+										{m.role === "member" && (
+											<ConfirmButton
+												className="link"
+												title={`Make ${m.email} an owner?`}
+												text={`They can invite and remove people in ${workspace.name}, and delete its projects. Only do this if the workspace asked for it.`}
+												action="Make owner"
+												onConfirm={() =>
+													void change(() => call(`${path}/owner`, "PUT", { userId: m.userId }))
+												}
+											>
+												Make owner
+											</ConfirmButton>
+										)}
 									</div>
 								))}
 							{link && (

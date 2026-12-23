@@ -299,6 +299,14 @@ export function parseLabel(value: unknown): string {
 	return required(value, 60, "Give the run a label.");
 }
 
+export function parseRole(value: unknown): "owner" | "member" {
+	const { role } = fields(value);
+	if (role !== "owner" && role !== "member") {
+		throw new InvalidInput("Choose owner or member.");
+	}
+	return role;
+}
+
 export function parseTokenName(value: unknown): string {
 	return required(fields(value)["name"], 60, "Give the token a name.");
 }
@@ -355,6 +363,10 @@ export function parseEmail(value: unknown): string {
 
 export function parseWorkspaceName(value: unknown): string {
 	return (typeof value === "string" ? value.trim().slice(0, 60) : "") || "My workspace";
+}
+
+export function parseNewWorkspaceName(value: unknown): string {
+	return required(fields(value)["name"], 60, "Give the workspace a name.");
 }
 
 export function parseLimits(value: unknown): Limits {

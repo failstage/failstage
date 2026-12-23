@@ -16,7 +16,9 @@ import {
 	parseFailures,
 	parseLabel,
 	parseLimits,
+	parseNewWorkspaceName,
 	parseProject,
+	parseRole,
 	parseSettings,
 	parseStart,
 	parseTokenName,
@@ -264,6 +266,12 @@ async function adminApi(call: Call, route: string): Promise<Response> {
 			await closeAll();
 			return done();
 		}
+		case "PUT workspaces/:id/owner": {
+			// For when the only owner has left the customer's company.
+			const { userId } = await request.json<{ userId?: unknown }>();
+			const failure = await registry.setRole(id, String(userId), "owner");
+			return failure ? fail(409, failure.error) : done();
+		}
 		case "DELETE workspaces/:id": {
 			const projects = await registry.projectsOf(id);
 			const failure = await registry.deleteWorkspace(id);
@@ -302,6 +310,12 @@ async function workspaceApi(
 			const result = await registry.createProject(workspace.id, name, origins);
 			return Response.json(result, { status: "error" in result ? 409 : 201 });
 		}
+		case "PUT ":
+			if (!isOwner) {
+				return fail(403, "Only an owner can rename a workspace.");
+			}
+			await registry.renameWorkspace(workspace.id, parseNewWorkspaceName(await request.json()));
+			return done();
 		case "GET team":
 			return Response.json(await registry.team(workspace.id));
 		case "POST invites":
@@ -314,6 +328,18 @@ async function workspaceApi(
 			}
 			await registry.revokeInvite(id, workspace.id);
 			return done();
+		case "PUT members/:id": {
+			if (!isOwner) {
+				return fail(403, "Only an owner can change what others may do.");
+			}
+			const role = parseRole(await request.json());
+			const failure = await registry.setRole(workspace.id, id, role);
+			if (failure) {
+				return fail(409, failure.error);
+			}
+			logSecurity("role-changed", { workspace: workspace.id, user: id, role });
+			return done();
+		}
 		case "DELETE members/:id": {
 			if (!isOwner) {
 				return fail(403, "Only an owner can remove people.");

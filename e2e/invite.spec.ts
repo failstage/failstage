@@ -73,6 +73,20 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	if (shots) {
 		await mate.screenshot({ path: `${shots}/9-member.png`, fullPage: true });
 	}
+	await customer.reload();
+	const mateRow = customer.getByRole("row").filter({ hasText: `mate-${email}` });
+	await expect(mateRow).toContainText("Member");
+	if (shots) {
+		await customer.screenshot({ path: `${shots}/9-team.png` });
+	}
+	await mateRow.getByRole("button", { name: "Make owner" }).click();
+	await customer.getByRole("dialog").getByRole("button", { name: "Make owner" }).click();
+	await expect(mateRow).toContainText("Owner");
+	await customer.getByLabel("Workspace name").fill("Sam's boutique");
+	await customer.getByRole("button", { name: "Rename" }).click();
+	await expect(customer.getByText("People in Sam's boutique")).toBeVisible();
+	await mate.reload();
+	await expect(mate.getByRole("button", { name: "Delete project" })).toBeVisible();
 	await customer.getByRole("link", { name: "Setup" }).click();
 	await expect(customer.getByRole("button", { name: "Delete project" })).toBeVisible();
 

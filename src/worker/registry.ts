@@ -486,11 +486,41 @@ export class Registry extends DurableObject<Env> {
 		};
 	}
 
+	renameWorkspace(id: string, name: string): void {
+		this.sql.exec("UPDATE workspaces SET name = ? WHERE id = ?", name, id);
+	}
+
+	/** Why someone has to stay an owner, if they do. */
+	private mustStayOwner(workspaceId: string, userId: string): Failure | null {
+		if (userId === ADMIN) {
+			return { error: "The administrator always owns this workspace." };
+		}
+		const owners = this.membersOf(workspaceId).filter((m) => m.role === "owner");
+		return owners.length === 1 && owners[0]?.userId === userId
+			? { error: "A workspace needs an owner. Make someone else an owner first." }
+			: null;
+	}
+
+	setRole(workspaceId: string, userId: string, role: "owner" | "member"): Failure | null {
+		if (!this.membersOf(workspaceId).some((m) => m.userId === userId)) {
+			return { error: "This person isn't in the workspace any more." };
+		}
+		const failure = role === "member" ? this.mustStayOwner(workspaceId, userId) : null;
+		if (!failure) {
+			this.sql.exec(
+				"UPDATE members SET role = ? WHERE workspace_id = ? AND user_id = ?",
+				role,
+				workspaceId,
+				userId,
+			);
+		}
+		return failure;
+	}
+
 	removeMember(workspaceId: string, userId: string): Failure | null {
-		const members = this.membersOf(workspaceId);
-		const owners = members.filter((m) => m.role === "owner");
-		if (owners.length === 1 && owners[0]?.userId === userId) {
-			return { error: "A workspace needs an owner, so its last owner can't be removed." };
+		const failure = this.mustStayOwner(workspaceId, userId);
+		if (failure) {
+			return failure;
 		}
 		this.sql.exec(
 			"DELETE FROM members WHERE workspace_id = ? AND user_id = ?",
