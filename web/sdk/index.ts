@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: MIT
+import { graphqlOperation } from "../../src/shared/graphql.ts";
 import { normalizePath, routeOf } from "../../src/shared/paths.ts";
-import type { PageSnapshot, SdkCommand, Target } from "../../src/shared/protocol.ts";
+import type { Check, PageSnapshot, SdkCommand, Target } from "../../src/shared/protocol.ts";
+import { holds } from "./checks.ts";
 import { Connection } from "./connection.ts";
 import { FaultStore } from "./faults.ts";
+import type { ChosenFault } from "./faults.ts";
 import { patchFetch, patchXhr } from "./intercept.ts";
+import { patchLive } from "./live.ts";
 import { identify, setBadge } from "./overlay.ts";
+import { writeServerCookie } from "./server-cookie.ts";
 import { takeSnapshot } from "./snapshot.ts";
 
 const SESSION_KEY = "failstage:session";
 const BEFORE_KEY = "failstage:before";
+/** Automated tests set these two before the page loads. */
+const LABEL_KEY = "failstage:label";
+const BASELINE_KEY = "failstage:baseline";
+/** How long a page gets to heal after an outage. */
+const RECOVERY = 5000;
 /** How long after the first failed request the page is captured. */
 const CAPTURE_DELAY = 3000;
 /** Faults are dropped if the cockpit can't be reached for this long. */
@@ -63,17 +73,20 @@ function writeSession(key: string, value: string): void {
 	}
 }
 
-function start(script: HTMLScriptElement): void {
+function start(script: HTMLScriptElement): FailstageHandle | null {
 	const key = script.dataset["key"];
 	if (!key) {
 		console.warn("Failstage: add data-key to the script tag.");
-		return;
+		return null;
 	}
 	const patterns = (script.dataset["routes"] ?? "")
 		.split(",")
 		.map((p) => p.trim())
 		.filter(Boolean);
-	const label = script.dataset["label"] ?? "";
+	const label = readSession(LABEL_KEY) ?? script.dataset["label"] ?? "";
+	const isBaseline = readSession(BASELINE_KEY) !== null;
+	/** The site's own server also takes part, through @failstage/node. */
+	const hasServer = script.dataset["server"] !== undefined;
 	const sessionId = readSession(SESSION_KEY) ?? crypto.randomUUID();
 	writeSession(SESSION_KEY, sessionId);
 
@@ -99,8 +112,11 @@ function start(script: HTMLScriptElement): void {
 		prev: string | null;
 		/** Set until the visit is reported. */
 		reportTimer: ReturnType<typeof setTimeout> | undefined;
+		/** The outage that touched this page. It stays set after the outage. */
+		exp: string | null;
 	}
 	let visit: Visit;
+	let checks: Array<Check> = [];
 	let lastInteraction = -Infinity;
 
 	const endpoint = new URL("/connect", script.src);
@@ -135,15 +151,27 @@ function start(script: HTMLScriptElement): void {
 	}
 	const beforeSent = new Set<string>();
 
-	function rememberBefore(route: string): void {
-		if (faults.experimentId || route !== currentRoute()) {
+	function rememberBefore({ route, exp }: Visit): void {
+		// A page that went through an outage may still be broken.
+		if (faults.experimentId || exp || route !== currentRoute()) {
 			return;
 		}
-		before = [
-			...before.filter(([r]) => r !== route),
-			[route, takeSnapshot()] as [string, PageSnapshot],
-		].slice(-MAX_BEFORE);
+		const snapshot = takeSnapshot();
+		before = [...before.filter(([r]) => r !== route), [route, snapshot] as [string, PageSnapshot]];
+		before = before.slice(-MAX_BEFORE);
 		writeSession(BEFORE_KEY, JSON.stringify(before));
+		if (isBaseline) {
+			connection.send({ type: "snapshot", experimentId: "", route, phase: "baseline", snapshot });
+		}
+	}
+
+	function runChecks(route: string, phase: "during" | "after", exp: string): void {
+		for (const check of checks) {
+			const ok = check.route === route ? holds(check) : null;
+			if (ok !== null) {
+				connection.queue({ k: "check", t: now(), route, check: check.id, phase, ok, exp });
+			}
+		}
 	}
 
 	function captureDuring(of: Visit, experimentId: string): void {
@@ -167,6 +195,55 @@ function start(script: HTMLScriptElement): void {
 			route: of.route,
 			phase: "during",
 			snapshot: takeSnapshot(),
+		});
+		runChecks(of.route, "during", experimentId);
+	}
+
+	/** Looks at the page again once it had time to heal without a reload. */
+	function watchRecovery(of: Visit): void {
+		const { exp, route } = of;
+		if (!exp || of.firstFaultAt === 0) {
+			return;
+		}
+		setTimeout(() => {
+			if (of !== visit || faults.experimentId) {
+				return;
+			}
+			const snapshot = takeSnapshot();
+			connection.send({ type: "snapshot", experimentId: exp, route, phase: "after", snapshot });
+			runChecks(route, "after", exp);
+			connection.flush();
+		}, RECOVERY);
+	}
+
+	/** Notes the page's first contact with an outage, and pictures it soon after. */
+	function touch(of: Visit, experimentId: string, startedAt: number): void {
+		of.exp = experimentId;
+		if (of.captureTimer === undefined && of.firstFaultAt === 0) {
+			of.firstFaultAt = startedAt;
+			captureExperiment = experimentId;
+			of.captureTimer = setTimeout(() => captureDuring(of, experimentId), CAPTURE_DELAY);
+		}
+	}
+
+	/** Reports when a failed action changes nothing that anyone could notice. */
+	function watchFeedback(of: Visit, exp: string): void {
+		const observer = new MutationObserver(() => stop());
+		const timer = setTimeout(() => {
+			stop();
+			if (of === visit) {
+				connection.queue({ k: "silent", t: now(), route: of.route, exp });
+			}
+		}, CAPTURE_DELAY);
+		const stop = () => {
+			observer.disconnect();
+			clearTimeout(timer);
+		};
+		observer.observe(document.body, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			characterData: true,
 		});
 	}
 
@@ -222,7 +299,7 @@ function start(script: HTMLScriptElement): void {
 			exp: faults.experimentId,
 		});
 		if (of === visit) {
-			rememberBefore(of.route);
+			rememberBefore(of);
 		}
 	}
 
@@ -258,12 +335,17 @@ function start(script: HTMLScriptElement): void {
 			firstFaultAt: 0,
 			prev,
 			reportTimer: undefined,
+			exp: null,
 		};
 		of.reportTimer = setTimeout(() => reportVisit(of), REDIRECT);
 		visit = of;
+		// The server's own failures can't be seen from here, so picture every page.
+		if (hasServer && faults.experimentId) {
+			touch(of, faults.experimentId, performance.now());
+		}
 		of.giveUpTimer = setTimeout(() => {
 			if (of.requests === 0) {
-				rememberBefore(of.route);
+				rememberBefore(of);
 			} else if (faults.experimentId) {
 				settle(of, NEVER_SETTLED);
 			}
@@ -288,7 +370,7 @@ function start(script: HTMLScriptElement): void {
 		clearTimeout(previous.giveUpTimer);
 		if (previous.captureTimer !== undefined) {
 			// The old page is still on screen. Use it if it had time to react.
-			if (performance.now() - previous.firstFaultAt > 1000) {
+			if (previous.settled || performance.now() - previous.firstFaultAt > 1000) {
 				captureDuring(previous, captureExperiment);
 			}
 			clearTimeout(previous.captureTimer);
@@ -315,16 +397,35 @@ function start(script: HTMLScriptElement): void {
 	// --- Requests -----------------------------------------------------------
 	const hooks = {
 		faults,
-		describe(url: string, method: string): Target | null {
+		describe(url: string, method: string, body: string | null = null): Target | null {
 			const parsed = new URL(url);
 			if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
 				return null;
 			}
+			const operation = graphqlOperation(parsed, body);
 			return {
 				method: method.toUpperCase(),
 				origin: parsed.origin,
-				path: normalizePath(parsed.pathname, patterns),
+				path: normalizePath(parsed.pathname, patterns) + (operation ? `#${operation}` : ""),
 			};
+		},
+		live(target: Target, chosen: ChosenFault | null, status: number, startedAt: number) {
+			reportVisit(visit);
+			if (chosen) {
+				touch(visit, chosen.experimentId, startedAt);
+			}
+			connection.queue({
+				k: "request",
+				t: now(),
+				visit: visit.id,
+				route: visit.route,
+				...target,
+				status,
+				ms: Math.round(performance.now() - startedAt),
+				trigger: "load",
+				faulted: chosen !== null,
+				exp: chosen?.experimentId ?? faults.experimentId,
+			});
 		},
 		begin(target: Target, chosen: { experimentId: string; fault: { type: string } } | null) {
 			const of = visit;
@@ -351,10 +452,11 @@ function start(script: HTMLScriptElement): void {
 			of.inflight++;
 			of.requests++;
 			clearTimeout(of.quietTimer);
-			if (chosen && of.captureTimer === undefined && of.firstFaultAt === 0) {
-				of.firstFaultAt = startedAt;
-				captureExperiment = chosen.experimentId;
-				of.captureTimer = setTimeout(() => captureDuring(of, chosen.experimentId), CAPTURE_DELAY);
+			if (chosen) {
+				touch(of, chosen.experimentId, startedAt);
+				if (trigger === "interaction") {
+					watchFeedback(of, chosen.experimentId);
+				}
 			}
 			// A hanging request may never finish, so report it when it starts.
 			const hangs = chosen?.fault.type === "hang";
@@ -389,7 +491,8 @@ function start(script: HTMLScriptElement): void {
 			route: visit.route,
 			name,
 			message,
-			exp: faults.experimentId,
+			// Requests that hung fail when the outage ends, and still belong to it.
+			exp: faults.experimentId ?? visit.exp,
 		});
 	}
 	addEventListener("error", (event) => {
@@ -408,12 +511,16 @@ function start(script: HTMLScriptElement): void {
 			identify(command.code);
 			return;
 		}
+		if (command.type === "checks") {
+			({ checks } = command);
+			return;
+		}
 		// Hearing from the cockpit confirms which faults should be active.
 		clearTimeout(lostContact);
 		lostContact = undefined;
 		const starting = command.active.length > 0 && faults.experimentId === null;
 		if (starting) {
-			rememberBefore(visit.route);
+			rememberBefore(visit);
 			visit.firstFaultAt = 0;
 		}
 		if (command.active.length === 0 && visit.captureTimer !== undefined) {
@@ -425,12 +532,48 @@ function start(script: HTMLScriptElement): void {
 			location.reload();
 		}
 	}
-	faults.onChange = (active) => setBadge(active);
+	let wasActive = faults.experimentId !== null;
+	faults.onChange = (held) => {
+		setBadge(held.length > 0);
+		if (hasServer) {
+			writeServerCookie(sessionId, held);
+		}
+		if (wasActive && held.length === 0) {
+			watchRecovery(visit);
+		}
+		wasActive = held.length > 0;
+	};
+
+	/** Lets an automated test wait until this page's results were sent. */
+	async function flush(): Promise<void> {
+		await connection.drain(true);
+		const giveUp = performance.now() + 2000;
+		const isReady = () =>
+			visit.settled ||
+			(visit.firstFaultAt > 0 && performance.now() - visit.firstFaultAt > 1000) ||
+			performance.now() > giveUp;
+		while (!isReady()) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 50);
+			});
+		}
+		if (faults.experimentId && visit.firstFaultAt > 0) {
+			captureDuring(visit, faults.experimentId);
+		}
+		reportVisit(visit);
+		sendVitals(visit.route);
+		connection.flush();
+		await connection.drain(false);
+	}
 
 	// --- Start --------------------------------------------------------------
+	if (hasServer) {
+		writeServerCookie(sessionId, faults.active);
+	}
 	beginVisit(null);
 	patchFetch(hooks);
 	patchXhr(hooks);
+	patchLive(hooks);
 	if (faults.experimentId) {
 		startLostContact();
 		setBadge(true);
@@ -438,18 +581,26 @@ function start(script: HTMLScriptElement): void {
 	connection.connect();
 	setTimeout(() => sendVitals(visit.route), 10_000);
 	addEventListener("pagehide", () => {
+		if (visit.captureTimer !== undefined && visit.settled) {
+			captureDuring(visit, captureExperiment);
+		}
 		reportVisit(visit);
 		sendVitals(visit.route);
 		connection.flush();
 	});
+	return { flush };
+}
+
+export interface FailstageHandle {
+	flush(): Promise<void>;
 }
 
 const script = document.currentScript;
-const marker = window as Window & { __failstage?: boolean };
+const marker = window as Window & { __failstage?: FailstageHandle | true | null };
 if (script instanceof HTMLScriptElement && !marker.__failstage) {
 	marker.__failstage = true;
 	try {
-		start(script);
+		marker.__failstage = start(script);
 	} catch (error) {
 		// The host page must keep working whatever happens here.
 		console.warn("Failstage could not start.", error);

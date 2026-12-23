@@ -1,0 +1,32 @@
+{
+	"name": "@failstage/playwright",
+	"version": "0.1.0",
+	"description": "Runs your Playwright tests during simulated outages, and fails the build when pages get worse",
+	"homepage": "https://failstage.com",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/failstage/failstage.git",
+		"directory": "packages/playwright"
+	},
+	"bin": {
+		"failstage": "./dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"types.d.ts"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./types.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"peerDependencies": {
+		"@playwright/test": ">=1.45"
+	},
+	"engines": {
+		"node": ">=22"
+	}
+}

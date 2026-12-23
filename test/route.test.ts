@@ -9,6 +9,12 @@ describe("parseRoute", () => {
 			page: "usage",
 		});
 		expect(parseRoute(projectLink("p1"))).toEqual({ at: "project", id: "p1", page: null });
+		expect(parseRoute("#/project/p1/history/e1")).toEqual({
+			at: "project",
+			id: "p1",
+			page: "history",
+			item: "e1",
+		});
 		expect(parseRoute("#/team/w1")).toEqual({ at: "team", id: "w1" });
 		expect(parseRoute("#/admin")).toEqual({ at: "admin" });
 	});

@@ -6,6 +6,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Set with --build-arg to keep outage results for longer than 30 days.
+ARG FAILSTAGE_RESULT_DAYS=""
 RUN npm run build
 # workerd is a single binary. Copy it out of whichever platform package was installed.
 RUN cp "$(ls node_modules/@cloudflare/workerd-linux-*/bin/workerd | head -n 1)" /workerd

@@ -10,12 +10,16 @@ import { OutageView } from "./outage.tsx";
 import { AdminView, TeamView } from "./people.tsx";
 import { PROJECT_PAGES, projectLink, useRoute } from "./route.ts";
 import type { ProjectPage } from "./route.ts";
+import { ServicesView } from "./services.tsx";
+import { ChecksView, RepositoryForm, TokensForm, TrafficForm } from "./settings.tsx";
 import { Logo, Footer, OpenLink, SignIn, takeLink } from "./sign-in.tsx";
 import { HistoryView, ProjectForm, SetupView, UsageView } from "./views.tsx";
 import "./styles.css";
 
 const PAGE_NAMES: Record<ProjectPage, string> = {
 	outages: "Outages",
+	checks: "Checks",
+	services: "Services",
 	usage: "Usage",
 	history: "History",
 	setup: "Setup",
@@ -47,6 +51,8 @@ function StopBar({ projectId }: { projectId: string }) {
 
 const ICONS = {
 	outages: "M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z",
+	checks: "M3 4l1.2 1.2L6.5 3M9 4.5h5M3 11l1.2 1.2L6.5 10M9 11.5h5",
+	services: "M2.5 2.5h11v4.2h-11zM2.5 9.3h11v4.2h-11zM5 4.6h.1M5 11.4h.1",
 	usage: "M3 13.5V9M8 13.5v-11M13 13.5V6",
 	history: "M8 4.5V8l2.5 1.5M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z",
 	setup: "M5 4.5L1.5 8 5 11.5M11 4.5L14.5 8 11 11.5",
@@ -107,11 +113,14 @@ type Frame = (page: ProjectPage | null, children: ReactNode) => ReactNode;
 function ProjectPages({
 	project,
 	page: chosen,
+	item,
 	frame,
 	onChanged,
 }: {
 	project: Project;
 	page: ProjectPage | null;
+	/** The outage to show in the history. */
+	item: string | null;
 	frame: Frame;
 	onChanged: () => void;
 }) {
@@ -119,6 +128,7 @@ function ProjectPages({
 	const isNew = state.overview?.visits === 0;
 	const page = chosen ?? (isNew ? "setup" : "outages");
 	const online = state.sessions.length;
+	const settings = { projectId: project.id, overview: state.overview, onSaved: state.refresh };
 	const live = state.running.some((e) => e.status === "running");
 	return frame(
 		page,
@@ -143,8 +153,28 @@ function ProjectPages({
 				</PageTitle>
 				{page === "outages" && <OutageView projectId={project.id} state={state} />}
 				{page === "usage" && <UsageView overview={state.overview} />}
-				{page === "history" && <HistoryView projectId={project.id} history={state.history} />}
-				{page === "setup" && <SetupView project={project} online={online} onSaved={onChanged} />}
+				{page === "checks" && <ChecksView {...settings} />}
+				{page === "services" && <ServicesView {...settings} />}
+				{page === "history" && (
+					<HistoryView
+						key={item}
+						projectId={project.id}
+						history={state.history}
+						selected={item}
+						repository={state.overview?.settings.repository ?? ""}
+					/>
+				)}
+				{page === "setup" && (
+					<SetupView project={project} online={online} onSaved={onChanged}>
+						<TokensForm projectId={project.id} />
+						{state.overview && (
+							<>
+								<TrafficForm {...settings} />
+								<RepositoryForm {...settings} />
+							</>
+						)}
+					</SetupView>
+				)}
 			</main>
 		</>,
 	);
@@ -309,6 +339,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 				key={project.id}
 				project={project}
 				page={route.at === "project" ? route.page : null}
+				item={(route.at === "project" && route.item) || null}
 				frame={frame}
 				onChanged={() => void reload()}
 			/>

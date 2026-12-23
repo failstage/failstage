@@ -1,0 +1,26 @@
+{
+	"name": "@failstage/node",
+	"version": "0.1.0",
+	"description": "Lets Failstage outages reach the requests your server makes while it renders pages",
+	"homepage": "https://failstage.com",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/failstage/failstage.git",
+		"directory": "packages/node"
+	},
+	"files": [
+		"dist",
+		"types.d.ts"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./types.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"engines": {
+		"node": ">=22"
+	}
+}

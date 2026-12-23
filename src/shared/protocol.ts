@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: MIT
 /** Types shared by the SDK (browser), the Worker, and the cockpit. */
 
-export type FaultType = "down" | "http" | "latency" | "hang" | "empty" | "malformed" | "partial";
+export type FaultType =
+	| "down"
+	| "http"
+	| "latency"
+	| "hang"
+	| "empty"
+	| "malformed"
+	| "partial"
+	| "graphql";
 
 export const FAULT_TYPES: ReadonlyArray<FaultType> = [
 	"down",
@@ -11,6 +19,7 @@ export const FAULT_TYPES: ReadonlyArray<FaultType> = [
 	"empty",
 	"malformed",
 	"partial",
+	"graphql",
 ];
 
 export interface Fault {
@@ -30,11 +39,15 @@ export interface Target {
 	path: string;
 }
 
-/** What the SDK needs in order to apply an experiment. */
-export interface ActiveFault {
-	experimentId: string;
+/** Endpoints that fail in the same way. An outage can combine several. */
+export interface Failure {
 	targets: Array<Target>;
 	fault: Fault;
+}
+
+/** What the SDK needs in order to apply one failure of an experiment. */
+export interface ActiveFault extends Failure {
+	experimentId: string;
 	/**
 	 * Remaining time instead of a wall-clock end, so that a wrong clock on the
 	 * user's machine can't extend an outage.
@@ -42,7 +55,30 @@ export interface ActiveFault {
 	remainingMs: number;
 }
 
+export type CheckKind = "text" | "element" | "enabled" | "absent";
+
+/** Something that must stay true on a page while a service is down. */
+export interface Check {
+	id: string;
+	route: string;
+	kind: CheckKind;
+	/** Visible text for `text` and `absent`, otherwise a CSS selector. */
+	value: string;
+}
+
 export type TelemetryEvent =
+	/** Only whether a check held is sent, never what the page said. */
+	| {
+			k: "check";
+			t: number;
+			route: string;
+			check: string;
+			phase: "during" | "after";
+			ok: boolean;
+			exp: string | null;
+	  }
+	/** Someone did something that failed, and nothing on the page changed. */
+	| { k: "silent"; t: number; route: string; exp: string | null }
 	| { k: "visit"; t: number; visit: string; route: string; prev: string | null; exp: string | null }
 	| {
 			k: "request";
@@ -80,6 +116,8 @@ export interface PageSnapshot {
 	height: number;
 }
 
+export type SnapshotPhase = "before" | "during" | "after" | "baseline";
+
 export type SdkMessage =
 	| { type: "hello"; sessionId: string; route: string; browser: string; label: string }
 	| { type: "events"; route: string; events: Array<TelemetryEvent> }
@@ -87,13 +125,15 @@ export type SdkMessage =
 			type: "snapshot";
 			experimentId: string;
 			route: string;
-			phase: "before" | "during";
+			/** `baseline` belongs to no experiment. Only automated tests send it. */
+			phase: SnapshotPhase;
 			snapshot: PageSnapshot;
 	  };
 
 export type SdkCommand =
 	/** The complete set of faults for this session. Replaces any earlier set. */
 	| { type: "faults"; active: Array<ActiveFault>; reload: boolean }
+	| { type: "checks"; checks: Array<Check> }
 	| { type: "identify"; code: string };
 
 export interface LiveSession {
@@ -145,6 +185,11 @@ export interface RouteResult {
 	errors: Array<string>;
 	/** Drop in visible text compared with before, 0 to 1. Null without a pair. */
 	contentLoss: number | null;
+	/** Whether the page healed by itself afterwards. Null if nobody stayed on it. */
+	recovered?: boolean | null;
+	/** An action failed without any visible reaction. */
+	silent?: boolean;
+	checks?: Array<{ label: string; ok: boolean }>;
 	settleMs: number | null;
 	baselineSettleMs: number | null;
 	hasBefore: boolean;
@@ -165,18 +210,33 @@ export interface ExperimentResult {
 	coverage: number;
 }
 
+/** Where an automated run came from. */
+export interface RunContext {
+	scenario: string;
+	branch: string;
+	commit: string;
+}
+
 export interface Experiment {
 	id: string;
 	name: string;
-	targets: Array<Target>;
-	fault: Fault;
+	failures: Array<Failure>;
 	sessionIds: Array<string>;
+	/** Sessions with this label join as they connect. Used by automated tests. */
+	label: string | null;
+	context: RunContext | null;
 	status: "running" | "settling" | "done";
 	startedAt: number;
 	endsAt: number;
 	endedAt: number | null;
 	prediction: Prediction;
 	result: ExperimentResult | null;
+}
+
+export interface EndpointTest {
+	fault: Fault;
+	score: number;
+	at: number;
 }
 
 export interface EndpointStats extends Target {
@@ -186,7 +246,10 @@ export interface EndpointStats extends Target {
 	routes: Array<{ route: string; exposure: number }>;
 	/** Worst-case blast radius, 0 to 100. */
 	score: number;
-	lastTest: { score: number; at: number } | null;
+	/** The latest test that covered enough traffic to say something. */
+	lastTest: EndpointTest | null;
+	/** The latest such test for each kind of failure. */
+	tests: Array<EndpointTest>;
 }
 
 export interface RouteStats {
@@ -198,7 +261,38 @@ export interface RouteStats {
 	cls: number | null;
 }
 
+export interface Suggestion {
+	target: Target;
+	fault: Fault;
+	reason: "untested" | "broken" | "stale";
+	/** Page visits out of 100 that this could affect. */
+	score: number;
+}
+
+/** Everything behind one origin, with its results over time. */
+export interface ServiceStats {
+	origin: string;
+	owner: string;
+	atRisk: number;
+	history: Array<{ id: string; name: string; at: number; score: number }>;
+}
+
+export interface ProjectSettings {
+	checks: Array<Check>;
+	/** Page visits in production, by route. Null to use the recorded visits. */
+	traffic: Record<string, number> | null;
+	/** The person or team responsible for each origin. */
+	owners: Record<string, string>;
+	/** Such as https://github.com/acme/shop, for creating issues. */
+	repository: string;
+}
+
 export interface Overview {
+	settings: ProjectSettings;
+	/** Share of the imported traffic on pages that were never recorded, 0 to 1. */
+	unseenTraffic: number;
+	suggestions: Array<Suggestion>;
+	services: Array<ServiceStats>;
 	visits: number;
 	since: number | null;
 	routes: Array<RouteStats>;
@@ -221,11 +315,19 @@ export type CockpitMessage =
 	| { type: "experiments"; running: Array<Experiment> }
 	| { type: "feed"; code: string; events: Array<TelemetryEvent> };
 
+export interface ApiToken {
+	id: string;
+	name: string;
+	createdAt: number;
+	usedAt: number | null;
+}
+
 export interface StartExperiment {
 	name: string;
-	targets: Array<Target>;
-	fault: Fault;
+	failures: Array<Failure>;
 	sessionIds: Array<string>;
+	label: string | null;
+	context: RunContext | null;
 	durationSec: number;
 	reload: boolean;
 }

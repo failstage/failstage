@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type {
 	Account,
 	AdminOverview,
+	ApiToken,
 	Limits,
 	LinkInfo,
 	PendingInvite,
@@ -22,6 +23,8 @@ const INVITES_PER_DAY = 20;
 /** The built-in administrator, who signs in with ADMIN_TOKEN. */
 const ADMIN = "admin";
 const MAIN = "main";
+
+const TOKENS_PER_PROJECT = 10;
 
 const NEW_WORKSPACE: Limits = { projects: 3, members: 5, sessions: 200, events: 200_000 };
 
@@ -102,6 +105,10 @@ export class Registry extends DurableObject<Env> {
 			);
 			CREATE TABLE IF NOT EXISTS sessions (
 				hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+			);
+			CREATE TABLE IF NOT EXISTS tokens (
+				id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
+				name TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER
 			);
 		`);
 		const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(projects)").toArray();
@@ -495,6 +502,10 @@ export class Registry extends DurableObject<Env> {
 		if (id === MAIN) {
 			return { error: "The main workspace can't be deleted." };
 		}
+		this.sql.exec(
+			"DELETE FROM tokens WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)",
+			id,
+		);
 		this.sql.exec("DELETE FROM projects WHERE workspace_id = ?", id);
 		this.sql.exec("DELETE FROM members WHERE workspace_id = ?", id);
 		this.sql.exec("DELETE FROM invites WHERE workspace_id = ?", id);
@@ -602,6 +613,55 @@ export class Registry extends DurableObject<Env> {
 	}
 
 	deleteProject(id: string): void {
+		this.sql.exec("DELETE FROM tokens WHERE project_id = ?", id);
 		this.sql.exec("DELETE FROM projects WHERE id = ?", id);
+	}
+
+	// --- Access tokens ------------------------------------------------------
+
+	tokens(projectId: string): Array<ApiToken> {
+		return this.sql
+			.exec<{ id: string; name: string; created_at: number; used_at: number | null }>(
+				"SELECT id, name, created_at, used_at FROM tokens WHERE project_id = ? ORDER BY created_at",
+				projectId,
+			)
+			.toArray()
+			.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, usedAt: r.used_at }));
+	}
+
+	createToken(projectId: string, name: string, hash: string): ApiToken | Failure {
+		if (this.tokens(projectId).length >= TOKENS_PER_PROJECT) {
+			return { error: `A project can have ${TOKENS_PER_PROJECT} tokens. Delete one first.` };
+		}
+		const token = { id: crypto.randomUUID(), name, createdAt: Date.now(), usedAt: null };
+		this.sql.exec(
+			"INSERT INTO tokens VALUES (?, ?, ?, ?, ?, NULL)",
+			token.id,
+			hash,
+			projectId,
+			name,
+			token.createdAt,
+		);
+		return token;
+	}
+
+	deleteToken(projectId: string, id: string): void {
+		this.sql.exec("DELETE FROM tokens WHERE id = ? AND project_id = ?", id, projectId);
+	}
+
+	/** The project that a token belongs to, unless its workspace is suspended. */
+	projectOfToken(hash: string): Project | null {
+		const row = this.first<ProjectRow>(
+			`SELECT projects.* FROM tokens
+			JOIN projects ON projects.id = project_id
+			JOIN workspaces ON workspaces.id = workspace_id
+			WHERE hash = ? AND suspended = 0`,
+			hash,
+		);
+		if (!row) {
+			return null;
+		}
+		this.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", Date.now(), hash);
+		return toProject(row);
 	}
 }

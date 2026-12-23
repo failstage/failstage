@@ -29,8 +29,8 @@ export default defineConfig({
 		},
 		overrides: [
 			{
-				// The SDK wraps browser methods and calls them with an explicit `this`.
-				files: ["web/sdk/**"],
+				// The SDK and packages wrap built-in methods and call them with an explicit `this`.
+				files: ["web/sdk/**", "packages/**"],
 				rules: { "typescript/unbound-method": "off", "no-console": "off" },
 			},
 			{

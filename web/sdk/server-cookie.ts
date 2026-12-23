@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+import type { Failure } from "../../src/shared/protocol.ts";
+
+/** Read by @failstage/node, so that requests made while rendering fail too. */
+export const SERVER_COOKIE = "failstage_session";
+/** Browsers drop larger cookies, and servers may reject them. */
+const MAX_LENGTH = 3500;
+
+export interface HeldFault extends Failure {
+	experimentId: string;
+	/** When the fault ends, even if nothing says so. */
+	until: number;
+}
+
+export interface ServerSession {
+	s: string;
+	f: Array<HeldFault>;
+}
+
+export function encodeSession(session: ServerSession): string {
+	return encodeURIComponent(JSON.stringify(session));
+}
+
+export function writeServerCookie(sessionId: string, held: Array<HeldFault>): void {
+	let value = encodeSession({ s: sessionId, f: held });
+	if (value.length > MAX_LENGTH) {
+		console.warn("Failstage: too many endpoints chosen to also fail them on your server.");
+		value = encodeSession({ s: sessionId, f: [] });
+	}
+	document.cookie = `${SERVER_COOKIE}=${value}; Path=/; SameSite=Lax`;
+}

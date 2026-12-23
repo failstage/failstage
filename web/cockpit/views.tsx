@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import type { Experiment, Overview, Project } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import { ConfirmButton } from "./menu.tsx";
@@ -107,18 +107,22 @@ export function UsageView({ overview }: { overview: Overview | null }) {
 export function HistoryView({
 	projectId,
 	history,
+	selected,
+	repository,
 }: {
 	projectId: string;
 	history: Array<Experiment>;
+	selected: string | null;
+	repository: string;
 }) {
-	const [openId, setOpenId] = useState<string | null>(null);
+	const [openId, setOpenId] = useState(selected);
 	const done = history.filter((e) => e.status === "done");
 	const open = done.find((e) => e.id === openId) ?? done[0];
 	if (!open) {
 		return (
 			<div className="panel">
 				<Empty title="No finished outages yet">
-					Start one under Outages. Results are kept here for 30 days, so you can compare fixes.
+					Start one under Outages. Results are kept here, so you can compare fixes.
 				</Empty>
 			</div>
 		);
@@ -166,7 +170,7 @@ export function HistoryView({
 					<h2>{open.name}</h2>
 					<span className="muted">{new Date(open.startedAt).toLocaleString()}</span>
 				</header>
-				<Results key={open.id} projectId={projectId} experiment={open} />
+				<Results key={open.id} projectId={projectId} experiment={open} repository={repository} />
 			</section>
 		</div>
 	);
@@ -252,10 +256,12 @@ export function SetupView({
 	project,
 	online,
 	onSaved,
+	children,
 }: {
 	project: Project;
 	online: number;
 	onSaved: () => void;
+	children: ReactNode;
 }) {
 	const snippet = `<script src="${location.origin}/sdk.js" data-key="${project.key}"></script>`;
 	return (
@@ -298,7 +304,13 @@ export function SetupView({
 					Numbers and ids are grouped automatically. For slugs, add{" "}
 					<code>{'data-routes="/products/:slug, /blog/:slug"'}</code>.
 				</p>
+				<h3>If your server makes requests while it renders pages</h3>
+				<p className="muted">
+					Add <code>data-server</code> to the script tag, and install <code>@failstage/node</code>{" "}
+					on the server. Those requests can then fail too.
+				</p>
 			</section>
+			{children}
 			<ProjectForm
 				key={project.id}
 				project={project}

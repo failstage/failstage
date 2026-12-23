@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { Target } from "./protocol.ts";
+import type { Failure, Fault, Target } from "./protocol.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -65,10 +65,28 @@ export function routeOf(
 export function matchesTarget(target: Target, request: Target): boolean {
 	return (
 		target.origin === request.origin &&
-		(target.path === "*" || (target.path === request.path && target.method === request.method))
+		(target.path === "*" ||
+			(target.method === request.method &&
+				// A GraphQL endpoint without an operation covers all of its operations.
+				(target.path === request.path || request.path.startsWith(`${target.path}#`))))
 	);
 }
 
 export function targetKey(target: Target): string {
 	return `${target.method} ${target.origin}${target.path}`;
+}
+
+/** Equal only for faults that an app would experience in the same way. */
+export function faultKey(fault: Fault): string {
+	const detail =
+		fault.type === "http" ? fault.status : fault.type === "latency" ? fault.latencyMs : "";
+	return `${fault.type}:${detail}:${fault.probability}`;
+}
+
+/** Identifies what failed and how, whatever order it was chosen in. */
+export function failuresKey(failures: ReadonlyArray<Failure>): string {
+	return failures
+		.flatMap(({ targets, fault }) => targets.map((t) => `${targetKey(t)} ${faultKey(fault)}`))
+		.sort()
+		.join("\n");
 }
