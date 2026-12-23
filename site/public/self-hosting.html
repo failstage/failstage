@@ -95,8 +95,9 @@
 						Block the rest.
 					</li>
 					<li>
-						Connect with <code>ssh</code>. If <code>docker compose version</code> shows an error,
-						install Docker for
+						Connect with <code>ssh</code> as <code>root</code>. If your provider gives you another
+						user, run <code>sudo -i</code> first. If <code>docker compose version</code> shows an
+						error, install Docker for
 						<a href="https://docs.docker.com/engine/install/debian/">Debian</a> or
 						<a href="https://docs.docker.com/engine/install/ubuntu/">Ubuntu</a>.
 					</li>
@@ -136,16 +137,17 @@ docker compose up -d --build</code></pre>
 					that the files don’t change while they are copied.
 				</p>
 				<pre><code>docker compose stop failstage
-docker compose run --rm --no-deps -T failstage tar cz -C /data . &gt; backup.tgz
+docker compose run --rm --no-deps -T failstage tar cz -C /data . &lt; /dev/null &gt; ../failstage-backup.tgz
 docker compose up -d</code></pre>
 				<p>
-					Copy <code>backup.tgz</code> and <code>.env</code> to another machine. They give access to
-					everything, so store them as carefully as a password. The storage that Failstage uses is
-					still marked experimental, so back up regularly, and before every update.
+					Copy <code>failstage-backup.tgz</code>, which is next to the folder, and
+					<code>.env</code> to another machine. They give access to everything, so store them as
+					carefully as a password. The storage that Failstage uses is still marked experimental, so
+					back up regularly, and before every update.
 				</p>
 				<p>Restoring replaces everything that is there now:</p>
 				<pre><code>docker compose stop failstage
-docker compose run --rm --no-deps -T failstage sh -c 'rm -rf /data/* &amp;&amp; tar xz -C /data' &lt; backup.tgz
+docker compose run --rm --no-deps -T failstage sh -c 'rm -rf /data/* &amp;&amp; tar xz -C /data' &lt; ../failstage-backup.tgz
 docker compose up -d</code></pre>
 
 				<h2 id="update">Update</h2>
