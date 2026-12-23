@@ -163,10 +163,39 @@ export function syntheticReply(fault: Fault): { status: number; body: string } |
 	return null;
 }
 
-/** Keeps the shape of a JSON body but removes its values. */
-export function strip(body: string): string {
+/**
+ * Fields that the service really leaves out at times, such as `items.*.note`.
+ * Understub (https://understub.com) learns them and sends them along.
+ */
+export const OPTIONAL_HEADER = "x-understub-optional";
+
+/** Returns whether there was anything to remove. */
+function remove(value: unknown, path: ReadonlyArray<string>): boolean {
+	const [key, ...rest] = path;
+	if (key === undefined || value === null || typeof value !== "object") {
+		return false;
+	}
+	if (Array.isArray(value)) {
+		return key === "*" && value.map((item) => remove(item, rest)).includes(true);
+	}
+	if (!Object.hasOwn(value, key)) {
+		return false;
+	}
+	const holder = value as Record<string, unknown>;
+	return rest.length > 0 ? remove(holder[key], rest) : delete holder[key];
+}
+
+/**
+ * Removes the `optional` fields of a JSON body if any are known. Otherwise it
+ * keeps the shape but removes all values.
+ */
+export function strip(body: string, optional?: string | null): string {
 	try {
 		const value: unknown = JSON.parse(body);
+		const paths = optional?.split(",").map((field) => field.trim().split(".")) ?? [];
+		if (paths.map((path) => remove(value, path)).includes(true)) {
+			return JSON.stringify(value);
+		}
 		if (Array.isArray(value)) {
 			return JSON.stringify(value.map(() => ({})));
 		}

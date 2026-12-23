@@ -7,7 +7,7 @@ import { graphqlOperation } from "../../src/shared/graphql.ts";
 import { matchesTarget, normalizePath } from "../../src/shared/paths.ts";
 import { FAULT_TYPES } from "../../src/shared/protocol.ts";
 import type { Fault, Target, TelemetryEvent } from "../../src/shared/protocol.ts";
-import { strip, syntheticReply } from "../../web/sdk/faults.ts";
+import { OPTIONAL_HEADER, strip, syntheticReply } from "../../web/sdk/faults.ts";
 import { SERVER_COOKIE } from "../../web/sdk/server-cookie.ts";
 import type { HeldFault, ServerSession } from "../../web/sdk/server-cookie.ts";
 import { fillsSharedCache } from "./next.ts";
@@ -111,7 +111,7 @@ async function fail(
 	}
 	if (type === "partial") {
 		const real = await call();
-		return real.ok ? json(strip(await real.text()), 200) : real;
+		return real.ok ? json(strip(await real.text(), real.headers.get(OPTIONAL_HEADER)), 200) : real;
 	}
 	const reply = syntheticReply(fault);
 	if (!reply) {

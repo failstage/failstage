@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { Target } from "../../src/shared/protocol.ts";
-import { strip, syntheticReply } from "./faults.ts";
+import { OPTIONAL_HEADER, strip, syntheticReply } from "./faults.ts";
 import type { ChosenFault, FaultStore } from "./faults.ts";
 
 export interface RequestRecord {
@@ -83,7 +83,7 @@ export function patchFetch(hooks: Hooks): void {
 			if (!real.ok) {
 				return real;
 			}
-			return reply(strip(await real.text()), 200, url);
+			return reply(strip(await real.text(), real.headers.get(OPTIONAL_HEADER)), 200, url);
 		}
 		// Answer on a later tick, as a real network would.
 		await pause(20, signal, hooks.faults, chosen);
@@ -320,7 +320,11 @@ export function patchXhr(hooks: Hooks): void {
 				} else {
 					return;
 				}
-				const stripped = strip(text);
+				// Asking for one header by name logs an error when it isn't exposed.
+				const optional = this.getAllResponseHeaders()
+					.split("\r\n")
+					.find((line) => line.toLowerCase().startsWith(`${OPTIONAL_HEADER}:`));
+				const stripped = strip(text, optional?.slice(OPTIONAL_HEADER.length + 1));
 				override(this, { response: parse(this, stripped), responseText: stripped });
 			};
 			// Capture runs before the app's own handlers.
