@@ -162,11 +162,14 @@ test("an outage reaches requests that the site's server makes", async ({
 });
 
 test("live connections fail, and come back after the outage", async ({
-	page,
+	browser,
 	request,
 	baseURL,
 }) => {
 	const server = baseURL!;
+	// The demo shop's own policy would block a stream from another server.
+	const context = await browser.newContext({ baseURL: server, bypassCSP: true });
+	const page = await context.newPage();
 	const { project } = await newProject(request, server, "Live", server);
 	const stream = createServer((_, response) => {
 		response.writeHead(200, {
@@ -230,6 +233,7 @@ test("live connections fail, and come back after the outage", async ({
 		expect(await run("down", 2500)).toMatchObject({ ws: "closed 1006", price: "42", isReal: true });
 		expect(await run("hang", 2500)).toMatchObject({ ws: "closed 1006", price: "42" });
 	} finally {
+		await context.close();
 		stream.close();
 		stream.closeAllConnections();
 	}

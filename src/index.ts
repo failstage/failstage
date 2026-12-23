@@ -1,5 +1,12 @@
 import type { Account, Project, PublicConfig, Workspace } from "./shared/protocol.ts";
-import { hashToken, isAdminToken, newToken, readSession, sessionCookie } from "./worker/auth.ts";
+import {
+	hashToken,
+	isAdminToken,
+	isHttps,
+	newToken,
+	readSession,
+	sessionCookie,
+} from "./worker/auth.ts";
 import { demoApi } from "./worker/demo-api.ts";
 import { canSendEmail, inviteEmail, sendEmail, signInEmail } from "./worker/email.ts";
 import {
@@ -7,6 +14,7 @@ import {
 	parseCollected,
 	parseEmail,
 	parseFailures,
+	parseLabel,
 	parseLimits,
 	parseProject,
 	parseSettings,
@@ -30,6 +38,11 @@ interface Call {
 
 function fail(status: number, error: string): Response {
 	return Response.json({ error }, { status });
+}
+
+/** For whoever runs the server. People are named by id, never by address. */
+function logSecurity(event: string, details: Record<string, string | null> = {}): void {
+	console.warn({ message: "Security event", event, ...details });
 }
 
 const notFound = () => fail(404, "Not found.");
@@ -73,6 +86,7 @@ async function connectSdk({ request, url, ctx }: Call): Promise<Response> {
 }
 
 const MAX_COLLECTED = 500_000;
+const MAX_BODY = 1_000_000;
 
 /** A customer's server reports the requests it made for a session here. */
 async function collect({ request, url, ctx }: Call): Promise<Response> {
@@ -92,8 +106,10 @@ async function collect({ request, url, ctx }: Call): Promise<Response> {
 }
 
 /** Links carry their token after `#`, which browsers never send to a server. */
-function linkTo({ request }: Call, kind: "login" | "invite", token: string): string {
-	return `${request.headers.get("origin")}/#${kind}=${token}`;
+function linkTo({ request, url }: Call, kind: "login" | "invite", token: string): string {
+	// Programs can put anything in the Origin header, so only its host was checked.
+	const https = isHttps(request) || request.headers.get("origin")?.startsWith("https:");
+	return `${https ? "https" : "http"}://${url.host}/#${kind}=${token}`;
 }
 
 /** Everything that works without being signed in. */
@@ -111,11 +127,21 @@ async function publicApi(call: Call, route: string): Promise<Response | null> {
 			} satisfies PublicConfig);
 		case "POST /auth/admin": {
 			const { token } = await request.json<{ token?: unknown }>();
+			// Cloudflare sets this header. Without it, only a long token protects.
+			const address = request.headers.get("cf-connecting-ip");
+			if (address && (await registry.isBlocked(address))) {
+				return fail(429, "Too many wrong tokens. Try again in 15 minutes.");
+			}
 			if (!(await isAdminToken(String(token ?? ""), env.ADMIN_TOKEN))) {
+				logSecurity("admin-sign-in-failed");
+				if (address) {
+					await registry.recordFailure(address);
+				}
 				return fail(401, "That access token isn't right.");
 			}
 			const session = newToken();
 			await registry.signInAdmin(await hashToken(session));
+			logSecurity("admin-signed-in");
 			return signedIn(session);
 		}
 		case "POST /auth/link": {
@@ -167,7 +193,11 @@ async function publicApi(call: Call, route: string): Promise<Response | null> {
 		case "POST /auth/logout": {
 			const current = await readSession(request);
 			if (current) {
+				const account = await registry.account(current);
 				await registry.signOut(current);
+				// Open cockpits must prove again that they are signed in.
+				const projects = account?.workspaces.flatMap((w) => w.projects) ?? [];
+				await Promise.all(projects.map((p) => roomOf(ctx, p.id).closeCockpits()));
 			}
 			return signedIn("");
 		}
@@ -209,6 +239,9 @@ async function adminApi(call: Call, route: string): Promise<Response> {
 		const projects = await registry.projectsOf(id);
 		await Promise.all(projects.map((p) => roomOf(ctx, p.id).closeAll()));
 	};
+	if (request.method !== "GET") {
+		logSecurity("admin-change", { action: `${request.method} ${section}`, id: id || null });
+	}
 	switch (`${request.method} ${section}${id ? "/:id" : ""}${action ? `/${action}` : ""}`) {
 		case "GET ":
 			return Response.json(await registry.adminOverview());
@@ -289,6 +322,7 @@ async function workspaceApi(
 			if (failure) {
 				return fail(409, failure.error);
 			}
+			logSecurity("member-removed", { workspace: workspace.id, user: id });
 			await Promise.all(workspace.projects.map((p) => roomOf(ctx, p.id).closeCockpits()));
 			return done();
 		}
@@ -302,6 +336,7 @@ async function projectAdminApi(
 	call: Call,
 	project: Project,
 	rest: Array<string>,
+	userId: string,
 ): Promise<Response | null> {
 	const { request, ctx } = call;
 	const registry = registryOf(ctx);
@@ -314,20 +349,26 @@ async function projectAdminApi(
 		}
 		case "DELETE ":
 			await registry.deleteProject(project.id);
+			logSecurity("project-deleted", { project: project.id, user: userId });
 			await room.destroy();
 			return done();
+		case "PUT settings":
+			return Response.json(await room.updateSettings(parseSettings(await request.json())));
 		case "GET tokens":
 			return Response.json(await registry.tokens(project.id));
 		case "POST tokens": {
 			const name = parseTokenName(await request.json());
 			const token = `fs_${newToken()}`;
-			const created = await registry.createToken(project.id, name, await hashToken(token));
-			return "error" in created
-				? fail(409, created.error)
-				: Response.json({ ...created, token }, { status: 201 });
+			const created = await registry.createToken(project.id, name, await hashToken(token), userId);
+			if ("error" in created) {
+				return fail(409, created.error);
+			}
+			logSecurity("token-created", { project: project.id, user: userId, token: created.id });
+			return Response.json({ ...created, token }, { status: 201 });
 		}
 		case "DELETE tokens/:id":
 			await registry.deleteToken(project.id, id);
+			logSecurity("token-deleted", { project: project.id, user: userId, token: id });
 			return done();
 		default:
 			return null;
@@ -347,8 +388,11 @@ async function projectApi(call: Call, project: Project, rest: Array<string>): Pr
 			return Response.json(project);
 		case "GET settings":
 			return Response.json(await room.settings());
-		case "PUT settings":
-			return Response.json(await room.updateSettings(parseSettings(await request.json())));
+		case "POST baseline": {
+			const { label } = await request.json<{ label?: unknown }>();
+			await room.expectBaseline(parseLabel(label));
+			return done();
+		}
 		case "GET live": {
 			const target = new URL(request.url);
 			target.search = "?role=cockpit";
@@ -413,7 +457,10 @@ async function signedInApi(call: Call, account: Account, route: string): Promise
 		if (!project) {
 			return notFound();
 		}
-		return (await projectAdminApi(call, project, rest)) ?? projectApi(call, project, rest);
+		return (
+			(await projectAdminApi(call, project, rest, account.userId)) ??
+			projectApi(call, project, rest)
+		);
 	}
 	return notFound();
 }
@@ -422,6 +469,7 @@ async function signedInApi(call: Call, account: Account, route: string): Promise
 async function tokenApi(call: Call, token: string): Promise<Response> {
 	const project = await registryOf(call.ctx).projectOfToken(await hashToken(token));
 	if (!project) {
+		logSecurity("token-rejected");
 		return fail(401, "That access token isn't valid.");
 	}
 	const [, section, id, ...rest] = call.url.pathname.slice("/api".length).split("/");
@@ -470,7 +518,19 @@ export default {
 					? await demoApi(url.pathname.slice("/demo-api".length))
 					: notFound();
 			}
-			return url.pathname.startsWith("/api/") ? await api(call) : notFound();
+			if (!url.pathname.startsWith("/api/")) {
+				return notFound();
+			}
+			if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) {
+				return fail(413, "That is too much data for one request.");
+			}
+			const response = await api(call);
+			if (response.status !== 101) {
+				// Answers can contain sign-in links and tokens.
+				response.headers.set("cache-control", "no-store");
+				response.headers.set("x-content-type-options", "nosniff");
+			}
+			return response;
 		} catch (error) {
 			if (error instanceof InvalidInput) {
 				return fail(400, error.message);

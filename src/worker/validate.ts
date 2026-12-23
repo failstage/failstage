@@ -295,6 +295,10 @@ export function parseSettings(value: unknown): Partial<ProjectSettings> {
 	return settings;
 }
 
+export function parseLabel(value: unknown): string {
+	return required(value, 60, "Give the run a label.");
+}
+
 export function parseTokenName(value: unknown): string {
 	return required(fields(value)["name"], 60, "Give the token a name.");
 }

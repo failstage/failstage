@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { safePicture } from "../src/shared/report.ts";
 import { TOKEN } from "../playwright.config.ts";
 import type { Experiment, Project } from "../src/shared/protocol.ts";
 
@@ -111,4 +112,27 @@ test("checks, suggestions, combined failures, recovery and issues", async ({
 	await shoot(cockpit, "15-services");
 	await cockpit.reload();
 	await expect(owner).toHaveValue("Payments team");
+});
+
+test("the cockpit is protected against framing and hostile pictures", async ({ page, request }) => {
+	const response = await request.get("/");
+	const headers = response.headers();
+	expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+	expect(headers["x-content-type-options"]).toBe("nosniff");
+	const reached: Array<string> = [];
+	await page.route("https://evil.test/**", (route) => {
+		reached.push(route.request().url());
+		return route.fulfill({ body: "x" });
+	});
+	await page.goto("/");
+	// Frames made from text are allowed. Whatever they try to load is not.
+	await page.evaluate((html) => {
+		const frame = document.createElement("iframe");
+		frame.setAttribute("sandbox", "");
+		frame.srcdoc = html;
+		document.body.append(frame);
+	}, safePicture(`<style>body{background:url(https://evil.test/css)}</style><img src="https://evil.test/img"><meta http-equiv="refresh" content="0;url=https://evil.test/go"><p>Picture</p>`));
+	await expect(page.frameLocator("iframe").getByText("Picture")).toBeVisible();
+	await page.waitForTimeout(500);
+	expect(reached).toEqual([]);
 });

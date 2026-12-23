@@ -14,6 +14,7 @@ import {
 	newIssueUrl,
 	percent,
 	resultLink,
+	safePicture,
 } from "../../src/shared/report.ts";
 import { call } from "./api.ts";
 
@@ -112,9 +113,6 @@ export function JourneyLine({
 	);
 }
 
-/** Pictures come from browsers, so scripts and network access are both blocked. */
-const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`;
-
 function Picture({ title, url }: { title: string; url: string }) {
 	const [picture, setPicture] = useState<PageSnapshot | null>(null);
 	const [scale, setScale] = useState(0.3);
@@ -149,7 +147,7 @@ function Picture({ title, url }: { title: string; url: string }) {
 					<iframe
 						title={title}
 						sandbox=""
-						srcDoc={picture.html.replace("<!doctype html>", `<!doctype html>${POLICY}`)}
+						srcDoc={safePicture(picture.html)}
 						style={{ width: picture.width, height: picture.height, transform: `scale(${scale})` }}
 					/>
 				</div>
