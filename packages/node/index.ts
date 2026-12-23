@@ -10,6 +10,7 @@ import type { Fault, Target, TelemetryEvent } from "../../src/shared/protocol.ts
 import { strip, syntheticReply } from "../../web/sdk/faults.ts";
 import { SERVER_COOKIE } from "../../web/sdk/server-cookie.ts";
 import type { HeldFault, ServerSession } from "../../web/sdk/server-cookie.ts";
+import { fillsSharedCache } from "./next.ts";
 import type { InstallOptions } from "./types.d.ts";
 
 /** Waiting requests use up a server's resources, so they never wait for longer. */
@@ -172,9 +173,11 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 	}
 
 	function visitOf(request: IncomingMessage, session: ServerSession): Visit {
-		const { referer, "sec-fetch-dest": destination } = request.headers;
-		// Requests that a page makes to its own server belong to that page.
-		const isPage = destination === undefined || destination === "document" || !referer;
+		const { referer, rsc, "sec-fetch-dest": destination } = request.headers;
+		// Requests that a page makes to its own server belong to that page, unless
+		// Next.js uses them to open the next one.
+		const isPage =
+			destination === undefined || destination === "document" || rsc !== undefined || !referer;
 		const page = new URL(isPage ? (request.url ?? "/") : referer, "http://localhost");
 		return {
 			sessionId: session.s,
@@ -217,7 +220,7 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 		};
 	});
 
-	globalThis.fetch = function failstageFetch(input, init) {
+	const failstageFetch: typeof fetch = (input, init) => {
 		const visit = visits.getStore();
 		const call = () => originalFetch(input, init);
 		if (!visit) {
@@ -235,7 +238,7 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 			origin: parsed.origin,
 			path: normalizePath(parsed.pathname, routes) + (operation ? `#${operation}` : ""),
 		};
-		const chosen = choose(visit.faults, target);
+		const chosen = fillsSharedCache(input, init) ? null : choose(visit.faults, target);
 		const startedAt = performance.now();
 		const record = (status: number) => {
 			visit.events.push({
@@ -259,9 +262,24 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 		);
 		return result;
 	};
+	let current = failstageFetch;
+	Object.defineProperty(globalThis, "fetch", {
+		configurable: true,
+		enumerable: true,
+		get: () => current,
+		set: (value: typeof fetch) => {
+			// After each edit, the Next.js dev server puts back the fetch it started with.
+			current = value === originalFetch ? failstageFetch : value;
+		},
+	});
 
 	return () => {
-		globalThis.fetch = originalFetch;
+		Object.defineProperty(globalThis, "fetch", {
+			configurable: true,
+			enumerable: true,
+			writable: true,
+			value: originalFetch,
+		});
 		for (const undo of restore) {
 			undo();
 		}
