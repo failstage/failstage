@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 	<url><loc>https://failstage.com/</loc></url>
 	<url><loc>https://failstage.com/docs</loc></url>
+	<url><loc>https://failstage.com/self-hosting</loc></url>
 	<url><loc>https://failstage.com/test-api-outages</loc></url>
 	<url><loc>https://failstage.com/terms</loc></url>
 	<url><loc>https://failstage.com/privacy</loc></url>

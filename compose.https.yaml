@@ -1,0 +1,21 @@
+# Adds HTTPS on your own domain. Caddy gets the certificate and renews it.
+# Turn it on in .env:
+#   COMPOSE_FILE=compose.yaml:compose.https.yaml
+#   FAILSTAGE_DOMAIN=failstage.example.com
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${FAILSTAGE_DOMAIN:?Set FAILSTAGE_DOMAIN in .env, such as failstage.example.com.} --to failstage:8787
+    depends_on:
+      - failstage
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # Keeps the certificates, which can only be requested a few times a week.
+      - caddy:/data
+
+volumes:
+  caddy:

@@ -61,9 +61,11 @@ docker compose up -d</code></pre>
 					<code>data</code> volume.
 				</p>
 				<p>
-					To share it, put a reverse proxy with HTTPS in front. It must pass WebSockets through and
-					keep the original <code>Host</code> header. A page served over HTTPS can only load the
-					script over HTTPS. The container uses the open source
+					To share it, <a href="/self-hosting">host it on your own server</a>, such as one from
+					Hetzner or DigitalOcean. That guide covers HTTPS, backups and updates.
+				</p>
+				<p>
+					The container uses the open source
 					<a href="https://github.com/cloudflare/workerd">workerd</a> runtime, and needs no
 					Cloudflare account. Its on-disk storage is still marked experimental, so back up the
 					volume.

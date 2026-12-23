@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Host Failstage on your own server</title>
+		<meta
+			name="description"
+			content="Run Failstage on a server from Hetzner, DigitalOcean or anyone else, with HTTPS, backups and updates. You need no Cloudflare account."
+		/>
+		<link rel="canonical" href="https://failstage.com/self-hosting" />
+		<meta property="og:type" content="article" />
+		<meta property="og:site_name" content="Failstage" />
+		<meta property="og:title" content="Host Failstage on your own server" />
+		<meta
+			property="og:description"
+			content="Run Failstage on a server from Hetzner, DigitalOcean or anyone else, with HTTPS, backups and updates. You need no Cloudflare account."
+		/>
+		<meta property="og:url" content="https://failstage.com/self-hosting" />
+		<meta property="og:image" content="https://failstage.com/share.png" />
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="preload" href="/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<header>
+			<a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" />Failstage</a>
+			<nav aria-label="Main">
+				<a href="/docs">Docs</a>
+				<a href="https://github.com/failstage/failstage">GitHub</a>
+				<a href="https://app.failstage.com">Sign in</a>
+			</nav>
+		</header>
+		<main class="with-contents">
+			<article class="text">
+				<h1>Host Failstage on your own server</h1>
+				<p>Last updated 23 December 2026.</p>
+				<p>
+					This guide puts Failstage on a server from Hetzner, DigitalOcean or anyone else, with
+					HTTPS on your own domain. You don’t need a Cloudflare account. To try it on your own
+					computer first, or to use Cloudflare, see <a href="/docs#host-it-yourself">the docs</a>.
+				</p>
+
+				<h2 id="what-you-need">What you need</h2>
+				<ul>
+					<li>
+						<strong>A server</strong> with Debian or Ubuntu and 2 GB of memory. The smallest size
+						with that much is enough for a team. We test on x86 processors.
+					</li>
+					<li>
+						<strong>A domain name</strong> that you can add a DNS record to, such as
+						<code>failstage.example.com</code>.
+					</li>
+				</ul>
+				<p>Any provider works, because Failstage only needs Docker and a disk. Two examples:</p>
+				<div class="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th scope="col">Provider</th>
+								<th scope="col">What to create</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td>Hetzner</td>
+								<td>
+									A Cloud server. Choose the
+									<a href="https://docs.hetzner.com/cloud/apps/list/docker-ce/">Docker CE app</a> as
+									its image, and Docker is already installed.
+								</td>
+							</tr>
+							<tr>
+								<td>DigitalOcean</td>
+								<td>
+									A Droplet. Don’t use App Platform: it
+									<a href="https://docs.digitalocean.com/products/app-platform/details/limits/"
+										>loses its local files on every deploy</a
+									>, and Failstage keeps its data in files.
+								</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+
+				<h2 id="prepare-the-server">1. Prepare the server</h2>
+				<ol>
+					<li>
+						Add a DNS record of type <code>A</code> for your domain name, with the server’s IPv4
+						address. Add an <code>AAAA</code> record only if the server also has an IPv6 address.
+					</li>
+					<li>
+						In your provider’s firewall, allow incoming TCP ports 22, 80 and 443, and UDP port 443.
+						Block the rest.
+					</li>
+					<li>
+						Connect with <code>ssh</code>. If <code>docker compose version</code> shows an error,
+						install Docker for
+						<a href="https://docs.docker.com/engine/install/debian/">Debian</a> or
+						<a href="https://docs.docker.com/engine/install/ubuntu/">Ubuntu</a>.
+					</li>
+				</ol>
+
+				<h2 id="start-failstage">2. Start Failstage</h2>
+				<p>Run this on the server, with your own domain name in the fourth line.</p>
+				<pre><code>git clone https://github.com/failstage/failstage.git
+cd failstage
+echo "ADMIN_TOKEN=$(openssl rand -hex 16)" &gt; .env
+echo "FAILSTAGE_DOMAIN=failstage.example.com" &gt;&gt; .env
+echo "COMPOSE_FILE=compose.yaml:compose.https.yaml" &gt;&gt; .env
+chmod 600 .env
+docker compose up -d --build</code></pre>
+				<p>
+					The first start builds Failstage, which takes a few minutes on a small server.
+					<a href="https://caddyserver.com/">Caddy</a> then gets an HTTPS certificate for your
+					domain, and renews it by itself.
+				</p>
+
+				<h2 id="sign-in">3. Sign in</h2>
+				<p>
+					Open <code>https://</code> followed by your domain name. Sign in with the token that this
+					shows:
+				</p>
+				<pre><code>grep ADMIN_TOKEN .env</code></pre>
+				<p>
+					That token makes you the administrator, so keep it safe. Create a project, and add its
+					script to your staging site. To let others in,
+					<a href="/docs#invite-people">invite them</a>. A server of your own doesn’t send email, so
+					you copy the invitation links and send them yourself.
+				</p>
+
+				<h2 id="back-up">Back up and restore</h2>
+				<p>
+					Run these in the <code>failstage</code> folder. A backup stops Failstage for a moment, so
+					that the files don’t change while they are copied.
+				</p>
+				<pre><code>docker compose stop failstage
+docker compose run --rm --no-deps -T failstage tar cz -C /data . &gt; backup.tgz
+docker compose up -d</code></pre>
+				<p>
+					Copy <code>backup.tgz</code> and <code>.env</code> to another machine. They give access to
+					everything, so store them as carefully as a password. The storage that Failstage uses is
+					still marked experimental, so back up regularly, and before every update.
+				</p>
+				<p>Restoring replaces everything that is there now:</p>
+				<pre><code>docker compose stop failstage
+docker compose run --rm --no-deps -T failstage sh -c 'rm -rf /data/* &amp;&amp; tar xz -C /data' &lt; backup.tgz
+docker compose up -d</code></pre>
+
+				<h2 id="update">Update</h2>
+				<pre><code>git pull
+docker compose up -d --build</code></pre>
+				<p>Your data stays. Live connections come back by themselves.</p>
+
+				<h2 id="your-own-proxy">Use your own proxy</h2>
+				<p>
+					If a web server already uses ports 80 and 443, leave <code>COMPOSE_FILE</code> and
+					<code>FAILSTAGE_DOMAIN</code> out of <code>.env</code>. Failstage then listens on
+					<code>127.0.0.1:8787</code>, which only the server itself can reach. For nginx, put this
+					in the <code>server</code> block that has your certificate:
+				</p>
+				<pre><code>location / {
+	proxy_pass http://127.0.0.1:8787;
+	proxy_http_version 1.1;
+	proxy_set_header Host $http_host;
+	proxy_set_header X-Forwarded-Proto $scheme;
+	proxy_set_header Upgrade $http_upgrade;
+	proxy_set_header Connection "upgrade";
+	proxy_read_timeout 1h;
+}</code></pre>
+				<p>
+					Without the <code>Upgrade</code> and <code>Connection</code> lines, pages open but
+					sessions never come online.
+				</p>
+
+				<h2 id="container-platforms">Container platforms</h2>
+				<p>A platform that runs containers for you also works, if it can do all of this:</p>
+				<ul>
+					<li>Build the <code>Dockerfile</code>, and send HTTPS traffic to port 8787.</li>
+					<li>Keep a disk at <code>/data</code> that the user with ID 10001 can write to.</li>
+					<li>Pass WebSockets through.</li>
+					<li>Run exactly one copy. Two copies would not share their data.</li>
+				</ul>
+				<p>Set <code>ADMIN_TOKEN</code> to a random value of at least 16 characters.</p>
+
+				<h2 id="problems">If something doesn’t work</h2>
+				<div class="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th scope="col">What you see</th>
+								<th scope="col">What to check</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td>The browser can’t connect, or warns about the certificate</td>
+								<td>
+									The DNS record must point to this server, and ports 80 and 443 must be open.
+									<code>docker compose logs caddy</code> shows why a certificate was refused.
+								</td>
+							</tr>
+							<tr>
+								<td>The build stops with “Killed”</td>
+								<td>The server ran out of memory. Use one with 2 GB.</td>
+							</tr>
+							<tr>
+								<td>You can sign in, but no session comes online</td>
+								<td>
+									Your site’s address must be in the project’s allowed origins. With your own proxy,
+									check that it passes WebSockets through.
+								</td>
+							</tr>
+							<tr>
+								<td>Anything else</td>
+								<td><code>docker compose logs failstage</code></td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</article>
+			<nav class="contents" aria-labelledby="contents">
+				<p id="contents">On this page</p>
+				<ul>
+					<li><a href="#what-you-need">What you need</a></li>
+					<li><a href="#prepare-the-server">1. Prepare the server</a></li>
+					<li><a href="#start-failstage">2. Start Failstage</a></li>
+					<li><a href="#sign-in">3. Sign in</a></li>
+					<li><a href="#back-up">Back up and restore</a></li>
+					<li><a href="#update">Update</a></li>
+					<li><a href="#your-own-proxy">Use your own proxy</a></li>
+					<li><a href="#container-platforms">Container platforms</a></li>
+					<li><a href="#problems">If something doesn’t work</a></li>
+				</ul>
+			</nav>
+		</main>
+		<footer>
+			<div class="about">
+				<p>See what breaks before your customers do.</p>
+				<small>&copy; 2026 Failstage. Server AGPL, script MIT.</small>
+			</div>
+			<nav aria-label="Footer">
+				<div>
+					<h2>Product</h2>
+					<ul>
+						<li><a href="/docs">Docs</a></li>
+						<li><a href="/test-api-outages">Testing API outages</a></li>
+					</ul>
+				</div>
+				<div>
+					<h2>Open source</h2>
+					<ul>
+						<li>
+							<a href="https://github.com/failstage/failstage"
+								><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+									<path
+										d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+									/></svg
+								>GitHub</a
+							>
+						</li>
+						<li>
+							<a href="https://www.npmjs.com/org/failstage"
+								><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+									<path
+										d="M1.763 0C.786 0 0 .786 0 1.763v20.474C0 23.214.786 24 1.763 24h20.474c.977 0 1.763-.786 1.763-1.763V1.763C24 .786 23.214 0 22.237 0zM5.13 5.323l13.837.019-.009 13.836h-3.464l.01-10.382h-3.456L12.04 19.17H5.113z"
+									/></svg
+								>npm packages</a
+							>
+						</li>
+						<li><a href="/docs#host-it-yourself">Host it yourself</a></li>
+					</ul>
+				</div>
+				<div>
+					<h2>Company</h2>
+					<ul>
+						<li><a href="mailto:hello@failstage.com">Contact</a></li>
+						<li><a href="/terms">Terms</a></li>
+						<li><a href="/privacy">Privacy policy</a></li>
+					</ul>
+				</div>
+			</nav>
+		</footer>
+		<script
+			type="module"
+			src="https://static.cloudflareinsights.com/beacon.min.js"
+			data-cf-beacon='{"token": "d279f9b1673a4005979da70a848233da"}'
+		></script>
+	</body>
+</html>

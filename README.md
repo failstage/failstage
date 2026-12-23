@@ -22,7 +22,9 @@ docker compose up -d
 
 Open http://localhost:8787, sign in with the token from `.env`, and create a project. That token makes you the administrator. Data is stored in the `data` volume.
 
-To share it, put a reverse proxy with HTTPS in front. It must pass WebSockets through and keep the original `Host` header. A page served over HTTPS can only load the script over HTTPS. The container uses the open source [workerd](https://github.com/cloudflare/workerd) runtime, and needs no Cloudflare account. Its on-disk storage is still marked experimental, so back up the volume.
+To share it, [host it on your own server](https://failstage.com/self-hosting), such as one from Hetzner or DigitalOcean. `compose.https.yaml` adds HTTPS on your own domain, and the guide covers backups, updates and using your own proxy.
+
+The container uses the open source [workerd](https://github.com/cloudflare/workerd) runtime, and needs no Cloudflare account. Its on-disk storage is still marked experimental, so back up the volume.
 
 ### Cloudflare
 
