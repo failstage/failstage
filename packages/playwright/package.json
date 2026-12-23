@@ -1,6 +1,6 @@
 {
 	"name": "@failstage/playwright",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Runs your Playwright tests during simulated outages, and fails the build when pages get worse",
 	"homepage": "https://failstage.com",
 	"license": "MIT",
