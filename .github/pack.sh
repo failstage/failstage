@@ -14,7 +14,9 @@ for folder in packages/*/; do
 		404)
 			# npm repairs mistakes in package.json without failing, and that once
 			# nearly removed the failstage command.
-			if (cd "$folder" && npm publish --dry-run --access public 2>&1) | grep "npm warn publish"; then
+			# This job isn't logged in, and a dry run doesn't need to be.
+			if (cd "$folder" && npm publish --dry-run --access public 2>&1) |
+				grep "npm warn publish" | grep -v "requires you to be logged in"; then
 				echo "::error::npm would change $name. Run npm pkg fix in $folder."
 				exit 1
 			fi
