@@ -51,7 +51,7 @@ test("checks, suggestions, combined failures, recovery and issues", async ({
 	await shoot(cockpit, "10-checks");
 
 	await open("setup");
-	await cockpit.getByLabel("Name", { exact: true }).first().fill("GitHub Actions");
+	await cockpit.getByPlaceholder("GitHub Actions").fill("GitHub Actions");
 	await cockpit.getByRole("button", { name: "Create token" }).click();
 	await expect(cockpit.getByText(/^fs_[0-9a-f]{64}$/)).toBeVisible();
 	await cockpit
