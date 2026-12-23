@@ -45,6 +45,13 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await cockpit.goto("/");
 	await cockpit.getByLabel("Administrator access token").fill(TOKEN);
 	await cockpit.getByRole("button", { name: "Sign in", exact: true }).click();
+	await expect(cockpit.getByRole("link", { name: "Outages" })).toBeVisible();
+	// Other tests add projects at the same time, and any of them could open first.
+	const me = (await (await cockpit.request.get("/api/me")).json()) as {
+		workspaces: Array<{ projects: Array<{ id: string; key: string }> }>;
+	};
+	const shop = me.workspaces.flatMap((w) => w.projects).find((p) => p.key === "pk_demo")!;
+	await cockpit.goto(`/#/project/${shop.id}/outages`);
 	await expect(cockpit.getByText(/Add one line to your page|What should fail\?/)).toBeVisible();
 
 	const chosen = await (await browser.newContext()).newPage();
@@ -155,9 +162,11 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await expect(chosen.getByText("Picked for you")).toBeVisible();
 
 	await cockpit.getByRole("link", { name: "History" }).click();
-	await expect(cockpit.getByRole("heading", { name: "Finished outages" })).toBeVisible({
-		timeout: 15_000,
-	});
+	await expect(cockpit.getByRole("heading", { name: "Finished outages", exact: true })).toBeVisible(
+		{
+			timeout: 15_000,
+		},
+	);
 	await expect(cockpit.getByRole("cell", { name: "Resilient" })).toBeVisible();
 	await shoot(cockpit, "3-history");
 	await cockpit.getByRole("link", { name: "Usage" }).click();

@@ -18,7 +18,7 @@
 		</header>
 		<main class="legal">
 			<h1>Privacy policy</h1>
-			<p>Last updated 22 December 2026.</p>
+			<p>Last updated 23 December 2026.</p>
 			<p>
 				This policy covers failstage.com and the hosted app at app.failstage.com. They are run by
 				FailStage, CVR 30091604, Denmark ("we"). Contact us at
@@ -38,8 +38,15 @@
 					<strong>Your email address,</strong> to invite you, sign you in and contact you about the
 					service.
 				</li>
-				<li><strong>Your workspace:</strong> its name, who is in it, its projects and limits.</li>
+				<li>
+					<strong>Your workspace:</strong> its name, who is in it, its projects and limits, and what
+					you enter in their settings, such as checks, page views and the owners of services.
+				</li>
 				<li><strong>Sign-in links and sessions,</strong> stored only as hashes.</li>
+				<li>
+					<strong>Access tokens for automated tests:</strong> a hash, the name you give them, who
+					created them, and when they were created and last used.
+				</li>
 			</ul>
 			<p>
 				We need this to provide the service under our <a href="/terms">terms</a>. If you use
@@ -60,21 +67,47 @@
 			</p>
 			<ul>
 				<li>page and endpoint addresses, with ids replaced and without query strings</li>
+				<li>the names of GraphQL operations, but not their contents</li>
 				<li>the browser's name, a random session id, and a label if the customer sets one</li>
 				<li>response codes, timings, and error messages without quoted values and numbers</li>
-				<li>during a simulated outage, pictures of the page with all letters and digits masked</li>
+				<li>
+					during and shortly after a simulated outage, pictures of the page with all letters and
+					digits masked, and one from before it
+				</li>
+				<li>
+					during and shortly after a simulated outage, whether the customer's checks held, such as
+					whether a button could be used, and whether the page reacted to a failed action
+				</li>
+				<li>
+					during the customer's automated tests, masked pictures of pages without an outage, and the
+					branch and version of the code that was tested
+				</li>
 			</ul>
 			<p>
-				It doesn't send what people type, the contents of requests or responses, or cookies. The
-				random session id and any active simulated outage are kept in the browser's session storage,
-				which is cleared when the tab is closed. Names in page addresses can be recorded if the
-				customer hasn't grouped those addresses.
+				Customers can also record requests that their own server makes while it prepares a page. We
+				then receive the same kinds of addresses, response codes and timings from that server,
+				together with the random session id. For this, the script sets a cookie named
+				<code>failstage_session</code> on the customer's site. It holds the random session id and
+				any active simulated outage, and is deleted when the browser is closed. It is off unless the
+				customer turns it on.
+			</p>
+			<p>
+				It doesn't send what people type, the contents of requests or responses, or the site's other
+				cookies. The random session id and any active simulated outage are kept in the browser's
+				session storage, which is cleared when the tab is closed. Names in page addresses can be
+				recorded if the customer hasn't grouped those addresses.
 			</p>
 			<h2>Technical logs</h2>
 			<p>
 				Our hosting provider processes IP addresses and request details to deliver and protect the
 				site and app. Logs that help us find faults are kept for up to 7 days. This is based on our
 				legitimate interest in keeping the service secure and working.
+			</p>
+			<p>
+				To protect accounts, these logs also note security events, such as a deleted project or a
+				new access token, with the internal id of the person who did it. If someone enters a wrong
+				administrator token, we keep their IP address in memory for about 15 minutes to stop
+				guessing.
 			</p>
 			<h2>How long we keep it</h2>
 			<ul>
@@ -84,6 +117,10 @@
 				<li>
 					Accounts and workspaces: until they are deleted. People who are in no workspace are
 					deleted within about a day.
+				</li>
+				<li>
+					Access tokens: until they are deleted, their creator is removed from the workspace, or the
+					project is deleted.
 				</li>
 				<li>Invitations: up to about 8 days. Sign-in links: about 2 days.</li>
 				<li>Deleted data can remain in backups for up to 30 more days.</li>
