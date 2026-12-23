@@ -16,6 +16,7 @@ import {
 	parseFailures,
 	parseLabel,
 	parseLimits,
+	parseNewWorkspaceName,
 	parseProject,
 	parseRole,
 	parseSettings,
@@ -309,6 +310,12 @@ async function workspaceApi(
 			const result = await registry.createProject(workspace.id, name, origins);
 			return Response.json(result, { status: "error" in result ? 409 : 201 });
 		}
+		case "PUT ":
+			if (!isOwner) {
+				return fail(403, "Only an owner can rename a workspace.");
+			}
+			await registry.renameWorkspace(workspace.id, parseNewWorkspaceName(await request.json()));
+			return done();
 		case "GET team":
 			return Response.json(await registry.team(workspace.id));
 		case "POST invites":

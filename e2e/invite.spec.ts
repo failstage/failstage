@@ -82,6 +82,9 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	await mateRow.getByRole("button", { name: "Make owner" }).click();
 	await customer.getByRole("dialog").getByRole("button", { name: "Make owner" }).click();
 	await expect(mateRow).toContainText("Owner");
+	await customer.getByLabel("Workspace name").fill("Sam's boutique");
+	await customer.getByRole("button", { name: "Rename" }).click();
+	await expect(customer.getByText("People in Sam's boutique")).toBeVisible();
 	await mate.reload();
 	await expect(mate.getByRole("button", { name: "Delete project" })).toBeVisible();
 	await customer.getByRole("link", { name: "Setup" }).click();

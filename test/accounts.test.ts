@@ -188,6 +188,17 @@ describe("owners", () => {
 		expect((await as(mate.cookie, mine, "DELETE")).status).toBe(200);
 	});
 
+	it("can rename their workspace", async () => {
+		const owner = await join("owner@r.test", "Before");
+		const mate = await addMate(owner.cookie, owner.workspace.id, "mate@r.test");
+		const path = `/workspaces/${owner.workspace.id}`;
+		expect((await as(mate.cookie, path, "PUT", { name: "Mine" })).status).toBe(403);
+		expect((await as(owner.cookie, path, "PUT", { name: "  " })).status).toBe(400);
+		expect((await as(owner.cookie, path, "PUT", { name: "After" })).status).toBe(200);
+		const { workspaces } = await (await as(mate.cookie, "/me")).json<Account>();
+		expect(workspaces[0]?.name).toBe("After");
+	});
+
 	it("can be appointed by the administrator, whose own place is safe", async () => {
 		const owner = await join("gone@p.test", "Papa");
 		const mate = await addMate(owner.cookie, owner.workspace.id, "mate@p.test");

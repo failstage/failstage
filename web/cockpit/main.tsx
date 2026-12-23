@@ -332,7 +332,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 			null,
 			<main>
 				<PageTitle name="Team" of={workspace.name} />
-				<TeamView key={workspace.id} workspace={workspace} account={account} />
+				<TeamView key={workspace.id} workspace={workspace} account={account} onRenamed={reload} />
 			</main>,
 		);
 	}

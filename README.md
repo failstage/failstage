@@ -45,7 +45,7 @@ Outage results are deleted after 30 days, like everything else that is recorded.
 
 ## Invite people
 
-Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**. Teammates can do everything with its projects except delete them, which only an owner can do. An owner can make others owners too. If a workspace's only owner has left, the administrator can appoint another one under **Admin**.
+Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**. Teammates can do everything with its projects except delete them, which only an owner can do. An owner can make others owners too, and rename the workspace. If a workspace's only owner has left, the administrator can appoint another one under **Admin**.
 
 There are no passwords: people sign in with a link that works once. Without email, you copy invitation and sign-in links from the cockpit and send them yourself. Only send a link to the person it is for.
 

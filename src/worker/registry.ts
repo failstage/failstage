@@ -486,6 +486,10 @@ export class Registry extends DurableObject<Env> {
 		};
 	}
 
+	renameWorkspace(id: string, name: string): void {
+		this.sql.exec("UPDATE workspaces SET name = ? WHERE id = ?", name, id);
+	}
+
 	/** Why someone has to stay an owner, if they do. */
 	private mustStayOwner(workspaceId: string, userId: string): Failure | null {
 		if (userId === ADMIN) {

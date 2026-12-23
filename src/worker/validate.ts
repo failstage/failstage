@@ -365,6 +365,10 @@ export function parseWorkspaceName(value: unknown): string {
 	return (typeof value === "string" ? value.trim().slice(0, 60) : "") || "My workspace";
 }
 
+export function parseNewWorkspaceName(value: unknown): string {
+	return required(fields(value)["name"], 60, "Give the workspace a name.");
+}
+
 export function parseLimits(value: unknown): Limits {
 	const f = fields(value);
 	const limit = (entry: unknown) => (entry === null ? null : Math.round(number(entry, 0, 1e9)));

@@ -126,11 +126,69 @@ function Invites({
 	));
 }
 
-export function TeamView({ workspace, account }: { workspace: Workspace; account: Account }) {
+function RenameForm({
+	workspace,
+	onRenamed,
+}: {
+	workspace: Workspace;
+	onRenamed: () => Promise<void>;
+}) {
+	const [name, setName] = useState(workspace.name);
+	const [message, setMessage] = useState("");
+	const [error, setError] = useState("");
+	async function save(event: FormEvent) {
+		event.preventDefault();
+		setMessage("");
+		setError("");
+		try {
+			await call(`/workspaces/${workspace.id}`, "PUT", { name });
+			await onRenamed();
+			setMessage("Saved.");
+		} catch (error_) {
+			setError(errorText(error_));
+		}
+	}
+	return (
+		<form className="panel people" onSubmit={save}>
+			<h2>Workspace name</h2>
+			<p className="muted">
+				Shown to everyone in this workspace, and to people you invite. Your company or team works
+				well.
+			</p>
+			<div className="row">
+				<input
+					required
+					maxLength={60}
+					aria-label="Workspace name"
+					style={{ width: 280 }}
+					value={name}
+					onChange={(e) => setName(e.target.value)}
+				/>
+				<button type="submit">Rename</button>
+				{message && <span role="status">{message}</span>}
+			</div>
+			{error && (
+				<p className="error" role="alert">
+					{error}
+				</p>
+			)}
+		</form>
+	);
+}
+
+export function TeamView({
+	workspace,
+	account,
+	onRenamed,
+}: {
+	workspace: Workspace;
+	account: Account;
+	onRenamed: () => Promise<void>;
+}) {
 	const base = `/workspaces/${workspace.id}`;
 	const { data, error, change } = useList<Team>(`${base}/team`);
 	const isOwner = workspace.role === "owner";
-	return (
+	const people = (
 		<section className="panel people">
 			<header>
 				<h2>People in {workspace.name}</h2>
@@ -196,7 +254,13 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 				</tbody>
 			</table>
 			{isOwner ? (
-				<InviteForm path={`${base}/invites`} button="Invite teammate" change={change} />
+				<>
+					<p className="muted">
+						People you invite here join {workspace.name} and can use all its projects.
+						{account.isAdmin && " To give a customer their own workspace, invite them under Admin."}
+					</p>
+					<InviteForm path={`${base}/invites`} button="Invite teammate" change={change} />
+				</>
 			) : (
 				<p className="muted">Only an owner can invite people.</p>
 			)}
@@ -206,6 +270,12 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 				</p>
 			)}
 		</section>
+	);
+	return (
+		<div className="stack">
+			{people}
+			{isOwner && <RenameForm workspace={workspace} onRenamed={onRenamed} />}
+		</div>
 	);
 }
 
