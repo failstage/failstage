@@ -48,6 +48,11 @@ const PICTURE_COST = 20;
 /** Holds for every project, also those without a limit on events. */
 const PICTURES_PER_EXPERIMENT = 300;
 const MAX_SOCKETS = 1000;
+/** Far more than the script sends. Only a flood gets there, and is cut off. */
+const MAX_MESSAGES = 100;
+const MESSAGE_WINDOW = 10_000;
+/** Every write costs money, so a flood of dropped events isn't written one by one. */
+const DROPPED_INTERVAL = 10_000;
 
 /** Survives hibernation, unlike fields of the class. */
 type Attachment =
@@ -108,6 +113,10 @@ const CHECK_LABEL: Record<Check["kind"], (value: string) => string> = {
 /** Live connections, history and experiments of one project. */
 export class ProjectRoom extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
+	/** Messages per connection. Hibernation clears it, but only after a quiet time. */
+	private readonly received = new Map<WebSocket, { since: number; count: number }>();
+	/** Events over the daily limit that aren't in the database yet. */
+	private dropped = { day: 0, count: 0, savedAt: 0 };
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -197,7 +206,7 @@ export class ProjectRoom extends DurableObject<Env> {
 	override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
 		const attachment = ws.deserializeAttachment() as Attachment;
 		// The cockpit only listens. It acts through the authenticated API.
-		if (attachment.role !== "sdk" || typeof raw !== "string") {
+		if (attachment.role !== "sdk" || this.isFlooding(ws) || typeof raw !== "string") {
 			return;
 		}
 		let message: SdkMessage;
@@ -240,7 +249,10 @@ export class ProjectRoom extends DurableObject<Env> {
 			this.broadcast({ type: "experiments", running: this.running() });
 			return;
 		}
-		if (!this.withinDailyLimit(message.events.length, attachment.maxEvents)) {
+		if (
+			message.events.length === 0 ||
+			!this.withinDailyLimit(message.events.length, attachment.maxEvents)
+		) {
 			return;
 		}
 		this.saveEvents(session.sessionId, message.events);
@@ -254,6 +266,22 @@ export class ProjectRoom extends DurableObject<Env> {
 			this.broadcast({ type: "experiments", running: this.running() });
 		}
 		await this.ensureAlarm();
+	}
+
+	/** Disconnects whoever sends too much. What was already on its way is ignored. */
+	private isFlooding(ws: WebSocket): boolean {
+		const now = Date.now();
+		let received = this.received.get(ws);
+		if (!received || (received.count <= MAX_MESSAGES && now - received.since >= MESSAGE_WINDOW)) {
+			received = { since: now, count: 0 };
+			this.received.set(ws, received);
+		}
+		received.count++;
+		if (received.count === MAX_MESSAGES + 1) {
+			console.warn({ message: "Disconnected a session that sent too many messages" });
+			ws.close(1008, "Too many messages");
+		}
+		return received.count > MAX_MESSAGES;
 	}
 
 	/** Without one, nothing would delete old activity. */
@@ -319,11 +347,13 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 
 	override webSocketClose(ws: WebSocket): void {
+		this.received.delete(ws);
 		ws.close();
 		this.broadcast({ type: "sessions", sessions: this.sessions(ws) });
 	}
 
 	override webSocketError(ws: WebSocket): void {
+		this.received.delete(ws);
 		this.broadcast({ type: "sessions", sessions: this.sessions(ws) });
 	}
 
@@ -406,14 +436,43 @@ export class ProjectRoom extends DurableObject<Env> {
 			.exec<{ events: number }>("SELECT events FROM usage WHERE day = ?", day)
 			.toArray();
 		const allowed = max === null || (row?.events ?? 0) + count <= max;
-		this.sql.exec(
-			`INSERT INTO usage VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET
-			events = events + excluded.events, dropped = dropped + excluded.dropped`,
-			day,
-			allowed ? count : 0,
-			allowed ? 0 : count,
-		);
+		if (allowed) {
+			this.sql.exec(
+				`INSERT INTO usage VALUES (?, ?, 0)
+				ON CONFLICT (day) DO UPDATE SET events = events + excluded.events`,
+				day,
+				count,
+			);
+		} else {
+			this.countDropped(day, count);
+		}
 		return allowed;
+	}
+
+	private countDropped(day: number, count: number): void {
+		const now = Date.now();
+		if (this.dropped.day !== day) {
+			this.dropped = { day, count: 0, savedAt: 0 };
+		}
+		this.dropped.count += count;
+		if (now - this.dropped.savedAt < DROPPED_INTERVAL) {
+			return;
+		}
+		this.sql.exec(
+			`INSERT INTO usage VALUES (?, 0, ?)
+			ON CONFLICT (day) DO UPDATE SET dropped = dropped + excluded.dropped`,
+			day,
+			this.dropped.count,
+		);
+		this.dropped = { day, count: 0, savedAt: now };
+	}
+
+	private droppedToday(): number {
+		const day = Math.floor(Date.now() / DAY);
+		const [row] = this.sql
+			.exec<{ dropped: number }>("SELECT dropped FROM usage WHERE day = ?", day)
+			.toArray();
+		return (row?.dropped ?? 0) + (this.dropped.day === day ? this.dropped.count : 0);
 	}
 
 	// --- Settings -----------------------------------------------------------
@@ -789,13 +848,7 @@ export class ProjectRoom extends DurableObject<Env> {
 				`)
 				.toArray(),
 			journeys: this.journeys(),
-			dropped:
-				this.sql
-					.exec<{ dropped: number }>(
-						"SELECT dropped FROM usage WHERE day = ?",
-						Math.floor(Date.now() / DAY),
-					)
-					.toArray()[0]?.dropped ?? 0,
+			dropped: this.droppedToday(),
 		};
 	}
 

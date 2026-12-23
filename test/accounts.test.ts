@@ -271,6 +271,48 @@ describe("limits", () => {
 		await expect
 			.poll(async () => (await as(cookie, `/projects/${project.id}/overview`)).json())
 			.toMatchObject({ visits: 2, dropped: 1 });
+
+		// More dropped events are counted, but not written each time.
+		for (let i = 0; i < 5; i++) {
+			socket.send(JSON.stringify({ type: "events", route: "/", events: [visit(`d${i}`)] }));
+		}
+		await expect
+			.poll(async () => (await as(cookie, `/projects/${project.id}/overview`)).json())
+			.toMatchObject({ visits: 2, dropped: 6 });
+		const saved = await runInDurableObject(
+			exports.ProjectRoom.getByName(project.id),
+			(_, state) =>
+				state.storage.sql.exec<{ dropped: number }>("SELECT dropped FROM usage").one().dropped,
+		);
+		expect(saved).toBe(1);
+	});
+
+	it("disconnect a session that floods the server, and no other", async () => {
+		const { cookie, workspace } = await join("flood@n.test", "November");
+		const project = await (await createProject(cookie, workspace.id)).json<Project>();
+		const [flood, calm] = [
+			(await connect(project.key)).webSocket!,
+			(await connect(project.key)).webSocket!,
+		];
+		const closed = new Promise<CloseEvent>((resolve) => {
+			flood.addEventListener("close", resolve, { once: true });
+		});
+		let isCalmClosed = false;
+		calm.addEventListener("close", () => {
+			isCalmClosed = true;
+		});
+		flood.accept();
+		calm.accept();
+		const hello = { type: "hello", sessionId: "s1", route: "/", browser: "", label: "" };
+		for (let i = 0; i < 100; i++) {
+			calm.send(JSON.stringify({ ...hello, sessionId: "calm" }));
+		}
+		for (let i = 0; i < 150; i++) {
+			flood.send(JSON.stringify(hello));
+		}
+		expect((await closed).code).toBe(1008);
+		expect(isCalmClosed).toBe(false);
+		await expect.poll(() => exports.ProjectRoom.getByName(project.id).online()).toBe(1);
 	});
 });
 
