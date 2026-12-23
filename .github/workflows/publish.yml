@@ -1,0 +1,68 @@
+name: Publish npm packages
+
+# To release a package, raise its version in packages/*/package.json. After the
+# merge, this publishes every version that npm doesn't have yet, once a reviewer
+# of the "npm" environment approves it.
+on:
+  push:
+    branches: [main]
+    paths: ["packages/*/package.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Build and pack
+    if: github.repository == 'failstage/failstage' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      count: ${{ steps.pack.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run packages
+      - name: Pack the versions that aren't on npm yet
+        id: pack
+        run: bash .github/pack.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pack.outputs.count != '0'
+        with:
+          name: packages
+          path: packed
+          retention-days: 7
+
+  test:
+    needs: pack
+    if: needs.pack.outputs.count != '0'
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    needs: [pack, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    # npm trusts this workflow, so there is no npm token to steal. No code from
+    # the repository or its dependencies runs in this job.
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packed
+      - run: |
+          for file in packed/*.tgz; do
+            npm publish "./$file" --access public --ignore-scripts
+          done
