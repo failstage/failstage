@@ -433,7 +433,7 @@ export class ProjectRoom extends DurableObject<Env> {
 	private withinDailyLimit(count: number, max: number | null): boolean {
 		const day = Math.floor(Date.now() / DAY);
 		const [row] = this.sql
-			.exec<{ events: number }>("SELECT events FROM usage WHERE day = ?", day)
+			.exec<{ events: number; dropped: number }>("SELECT * FROM usage WHERE day = ?", day)
 			.toArray();
 		const allowed = max === null || (row?.events ?? 0) + count <= max;
 		if (allowed) {
@@ -444,18 +444,22 @@ export class ProjectRoom extends DurableObject<Env> {
 				count,
 			);
 		} else {
-			this.countDropped(day, count);
+			this.countDropped(day, count, row?.dropped ?? 0);
 		}
 		return allowed;
 	}
 
-	private countDropped(day: number, count: number): void {
+	/**
+	 * Whatever isn't saved is lost when the server goes to sleep. Saving also when
+	 * the number doubles keeps more than half of it, with few extra writes.
+	 */
+	private countDropped(day: number, count: number, saved: number): void {
 		const now = Date.now();
 		if (this.dropped.day !== day) {
 			this.dropped = { day, count: 0, savedAt: 0 };
 		}
 		this.dropped.count += count;
-		if (now - this.dropped.savedAt < DROPPED_INTERVAL) {
+		if (this.dropped.count < saved && now - this.dropped.savedAt < DROPPED_INTERVAL) {
 			return;
 		}
 		this.sql.exec(

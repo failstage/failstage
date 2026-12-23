@@ -273,18 +273,19 @@ describe("limits", () => {
 			.toMatchObject({ visits: 2, dropped: 1 });
 
 		// More dropped events are counted, but not written each time.
-		for (let i = 0; i < 5; i++) {
+		for (let i = 0; i < 50; i++) {
 			socket.send(JSON.stringify({ type: "events", route: "/", events: [visit(`d${i}`)] }));
 		}
 		await expect
 			.poll(async () => (await as(cookie, `/projects/${project.id}/overview`)).json())
-			.toMatchObject({ visits: 2, dropped: 6 });
+			.toMatchObject({ visits: 2, dropped: 51 });
 		const saved = await runInDurableObject(
 			exports.ProjectRoom.getByName(project.id),
 			(_, state) =>
 				state.storage.sql.exec<{ dropped: number }>("SELECT dropped FROM usage").one().dropped,
 		);
-		expect(saved).toBe(1);
+		// Saved at 1, 2, 4 and so on, so that most of it survives when the server sleeps.
+		expect(saved).toBe(32);
 	});
 
 	it("disconnect a session that floods the server, and no other", async () => {
