@@ -7,23 +7,35 @@
 		<meta name="description" content="This page does not exist." />
 		<meta name="robots" content="noindex" />
 		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="preload" href="/bricolage.woff2" as="font" type="font/woff2" crossorigin />
 		<link rel="stylesheet" href="/style.css" />
 	</head>
 	<body>
 		<header>
 			<a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" />Failstage</a>
+			<nav aria-label="Main">
+				<a href="/docs">Docs</a>
+				<a href="https://github.com/failstage/failstage">GitHub</a>
+				<a href="https://app.failstage.com">Sign in</a>
+			</nav>
 		</header>
-		<main class="legal">
-			<h1>This page doesn’t exist</h1>
-			<p>
-				The address may be mistyped, or the page may have moved.
-				<a href="/">Go to the start page</a>.
-			</p>
+		<main>
+			<article class="text">
+				<h1>This page doesn’t exist</h1>
+				<p>
+					The address may be mistyped, or the page may have moved.
+					<a href="/">Go to the start page</a>.
+				</p>
+			</article>
 		</main>
 		<footer>
-			<nav>
-				<a href="/">Failstage</a>
-				<a href="https://github.com/failstage/failstage">GitHub</a>
+			<p>
+				Our hosted version is invite only for now. Or host it yourself with Docker or on Cloudflare.
+				The server is AGPL, the script is MIT.
+			</p>
+			<nav aria-label="Footer">
+				<a href="/docs">Read the docs</a>
+				<a href="/test-api-outages">Testing API outages</a>
 				<a href="/terms">Terms</a>
 				<a href="/privacy">Privacy policy</a>
 			</nav>

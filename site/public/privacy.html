@@ -10,150 +10,188 @@
 		/>
 		<link rel="canonical" href="https://failstage.com/privacy" />
 		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+		<link rel="preload" href="/bricolage.woff2" as="font" type="font/woff2" crossorigin />
 		<link rel="stylesheet" href="/style.css" />
 	</head>
 	<body>
 		<header>
 			<a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28" />Failstage</a>
+			<nav aria-label="Main">
+				<a href="/docs">Docs</a>
+				<a href="https://github.com/failstage/failstage">GitHub</a>
+				<a href="https://app.failstage.com">Sign in</a>
+			</nav>
 		</header>
-		<main class="legal">
-			<h1>Privacy policy</h1>
-			<p>Last updated 23 December 2026.</p>
-			<p>
-				This policy covers failstage.com and the hosted app at app.failstage.com. They are run by
-				FailStage, CVR 30091604, Denmark ("we"). Contact us at
-				<a href="mailto:hello@failstage.com">hello@failstage.com</a>. If you use a copy of Failstage
-				that someone else hosts, ask them about their policy.
-			</p>
-			<h2>When you visit failstage.com</h2>
-			<p>
-				We use Cloudflare Web Analytics to count visits and measure how fast pages load. It sets no
-				cookies and doesn't follow you to other sites. It records the page, the site you came from,
-				your browser and device type, your country and page speed. We do this because we have a
-				legitimate interest in knowing whether the site is found and works.
-			</p>
-			<h2>When you have an account</h2>
-			<ul>
-				<li>
-					<strong>Your email address,</strong> to invite you, sign you in and contact you about the
-					service.
-				</li>
-				<li>
-					<strong>Your workspace:</strong> its name, who is in it, its projects and limits, and what
-					you enter in their settings, such as checks, page views and the owners of services.
-				</li>
-				<li><strong>Sign-in links and sessions,</strong> stored only as hashes.</li>
-				<li>
-					<strong>Access tokens for automated tests:</strong> a hash, the name you give them, who
-					created them, and when they were created and last used.
-				</li>
-			</ul>
-			<p>
-				We need this to provide the service under our <a href="/terms">terms</a>. If you use
-				Failstage for your employer, we rely on our and your employer's legitimate interest in
-				providing it to you. The email address comes from you or from the person who invited you.
-				Without it, you can't have an account.
-			</p>
-			<p>
-				The app uses one cookie, named <code>failstage</code>, which keeps you signed in for up to
-				30 days. It is strictly necessary, so we don't ask for consent. The app contains no
-				analytics.
-			</p>
-			<h2>When you use a site that has the Failstage script</h2>
-			<p>
-				Our customers add the script to their own sites, normally test versions. They decide to do
-				that and are the data controller. We process the data for them, so please contact them first
-				with questions. The script records:
-			</p>
-			<ul>
-				<li>page and endpoint addresses, with ids replaced and without query strings</li>
-				<li>the names of GraphQL operations, but not their contents</li>
-				<li>the browser's name, a random session id, and a label if the customer sets one</li>
-				<li>response codes, timings, and error messages without quoted values and numbers</li>
-				<li>
-					during and shortly after a simulated outage, pictures of the page with all letters and
-					digits masked, and one from before it
-				</li>
-				<li>
-					during and shortly after a simulated outage, whether the customer's checks held, such as
-					whether a button could be used, and whether the page reacted to a failed action
-				</li>
-				<li>
-					during the customer's automated tests, masked pictures of pages without an outage, and the
-					branch and version of the code that was tested
-				</li>
-			</ul>
-			<p>
-				Customers can also record requests that their own server makes while it prepares a page. We
-				then receive the same kinds of addresses, response codes and timings from that server,
-				together with the random session id. For this, the script sets a cookie named
-				<code>failstage_session</code> on the customer's site. It holds the random session id and
-				any active simulated outage, and is deleted when the browser is closed. It is off unless the
-				customer turns it on.
-			</p>
-			<p>
-				It doesn't send what people type, the contents of requests or responses, or the site's other
-				cookies. The random session id and any active simulated outage are kept in the browser's
-				session storage, which is cleared when the tab is closed. Names in page addresses can be
-				recorded if the customer hasn't grouped those addresses.
-			</p>
-			<h2>Technical logs</h2>
-			<p>
-				Our hosting provider processes IP addresses and request details to deliver and protect the
-				site and app. Logs that help us find faults are kept for up to 7 days. This is based on our
-				legitimate interest in keeping the service secure and working.
-			</p>
-			<p>
-				To protect accounts, these logs also note security events, such as a deleted project or a
-				new access token, with the internal id of the person who did it. If someone enters a wrong
-				administrator token, we keep their IP address in memory for about 15 minutes to stop
-				guessing.
-			</p>
-			<h2>How long we keep it</h2>
-			<ul>
-				<li>
-					Recorded activity, outage results and pictures: 30 days, or until the project is deleted.
-				</li>
-				<li>
-					Accounts and workspaces: until they are deleted. People who are in no workspace are
-					deleted within about a day.
-				</li>
-				<li>
-					Access tokens: until they are deleted, their creator is removed from the workspace, or the
-					project is deleted.
-				</li>
-				<li>Invitations: up to about 8 days. Sign-in links: about 2 days.</li>
-				<li>Deleted data can remain in backups for up to 30 more days.</li>
-			</ul>
-			<h2>Who else receives it</h2>
-			<p>
-				Cloudflare, Inc. hosts the service, sends our emails and provides the analytics. It
-				processes data for us under a data processing agreement. Cloudflare runs a worldwide
-				network, so data can be processed outside the EU and EEA, including in the United States.
-				Those transfers rely on the EU-US Data Privacy Framework and the European Commission's
-				standard contractual clauses. We don't sell data or use it for advertising. We share it with
-				authorities only if the law requires it.
-			</p>
-			<h2>Your rights</h2>
-			<p>
-				You can ask us for a copy of your data, to correct or delete it, to limit its use, or to
-				move it elsewhere. You can object to use that is based on legitimate interest. We make no
-				automated decisions about you. Write to
-				<a href="mailto:hello@failstage.com">hello@failstage.com</a>, and we answer within a month.
-			</p>
-			<p>
-				You can complain to the Danish Data Protection Agency,
-				<a href="https://www.datatilsynet.dk/english">Datatilsynet</a>, or to the authority where
-				you live.
-			</p>
-			<h2>Changes</h2>
-			<p>
-				We update this page when something changes, and email account holders about important
-				changes before they apply.
-			</p>
+		<main class="with-contents">
+			<article class="text">
+				<h1>Privacy policy</h1>
+				<p>Last updated 23 December 2026.</p>
+				<p>
+					This policy covers failstage.com and the hosted app at app.failstage.com. They are run by
+					FailStage, CVR 30091604, Denmark ("we"). Contact us at
+					<a href="mailto:hello@failstage.com">hello@failstage.com</a>. If you use a copy of
+					Failstage that someone else hosts, ask them about their policy.
+				</p>
+				<h2 id="when-you-visit-failstage-com">When you visit failstage.com</h2>
+				<p>
+					We use Cloudflare Web Analytics to count visits and measure how fast pages load. It sets
+					no cookies and doesn't follow you to other sites. It records the page, the site you came
+					from, your browser and device type, your country and page speed. We do this because we
+					have a legitimate interest in knowing whether the site is found and works.
+				</p>
+				<h2 id="when-you-have-an-account">When you have an account</h2>
+				<ul>
+					<li>
+						<strong>Your email address,</strong> to invite you, sign you in and contact you about
+						the service.
+					</li>
+					<li>
+						<strong>Your workspace:</strong> its name, who is in it, its projects and limits, and
+						what you enter in their settings, such as checks, page views and the owners of services.
+					</li>
+					<li><strong>Sign-in links and sessions,</strong> stored only as hashes.</li>
+					<li>
+						<strong>Access tokens for automated tests:</strong> a hash, the name you give them, who
+						created them, and when they were created and last used.
+					</li>
+				</ul>
+				<p>
+					We need this to provide the service under our <a href="/terms">terms</a>. If you use
+					Failstage for your employer, we rely on our and your employer's legitimate interest in
+					providing it to you. The email address comes from you or from the person who invited you.
+					Without it, you can't have an account.
+				</p>
+				<p>
+					The app uses one cookie, named <code>failstage</code>, which keeps you signed in for up to
+					30 days. It is strictly necessary, so we don't ask for consent. The app contains no
+					analytics.
+				</p>
+				<h2 id="when-you-use-a-site-that-has-the-failstage-script">
+					When you use a site that has the Failstage script
+				</h2>
+				<p>
+					Our customers add the script to their own sites, normally test versions. They decide to do
+					that and are the data controller. We process the data for them, so please contact them
+					first with questions. The script records:
+				</p>
+				<ul>
+					<li>page and endpoint addresses, with ids replaced and without query strings</li>
+					<li>the names of GraphQL operations, but not their contents</li>
+					<li>the browser's name, a random session id, and a label if the customer sets one</li>
+					<li>response codes, timings, and error messages without quoted values and numbers</li>
+					<li>
+						during and shortly after a simulated outage, pictures of the page with all letters and
+						digits masked, and one from before it
+					</li>
+					<li>
+						during and shortly after a simulated outage, whether the customer's checks held, such as
+						whether a button could be used, and whether the page reacted to a failed action
+					</li>
+					<li>
+						during the customer's automated tests, masked pictures of pages without an outage, and
+						the branch and version of the code that was tested
+					</li>
+				</ul>
+				<p>
+					Customers can also record requests that their own server makes while it prepares a page.
+					We then receive the same kinds of addresses, response codes and timings from that server,
+					together with the random session id. For this, the script sets a cookie named
+					<code>failstage_session</code> on the customer's site. It holds the random session id and
+					any active simulated outage, and is deleted when the browser is closed. It is off unless
+					the customer turns it on.
+				</p>
+				<p>
+					It doesn't send what people type, the contents of requests or responses, or the site's
+					other cookies. The random session id and any active simulated outage are kept in the
+					browser's session storage, which is cleared when the tab is closed. Names in page
+					addresses can be recorded if the customer hasn't grouped those addresses.
+				</p>
+				<h2 id="technical-logs">Technical logs</h2>
+				<p>
+					Our hosting provider processes IP addresses and request details to deliver and protect the
+					site and app. Logs that help us find faults are kept for up to 7 days. This is based on
+					our legitimate interest in keeping the service secure and working.
+				</p>
+				<p>
+					To protect accounts, these logs also note security events, such as a deleted project or a
+					new access token, with the internal id of the person who did it. If someone enters a wrong
+					administrator token, we keep their IP address in memory for about 15 minutes to stop
+					guessing.
+				</p>
+				<h2 id="how-long-we-keep-it">How long we keep it</h2>
+				<ul>
+					<li>
+						Recorded activity, outage results and pictures: 30 days, or until the project is
+						deleted.
+					</li>
+					<li>
+						Accounts and workspaces: until they are deleted. People who are in no workspace are
+						deleted within about a day.
+					</li>
+					<li>
+						Access tokens: until they are deleted, their creator is removed from the workspace, or
+						the project is deleted.
+					</li>
+					<li>Invitations: up to about 8 days. Sign-in links: about 2 days.</li>
+					<li>Deleted data can remain in backups for up to 30 more days.</li>
+				</ul>
+				<h2 id="who-else-receives-it">Who else receives it</h2>
+				<p>
+					Cloudflare, Inc. hosts the service, sends our emails and provides the analytics. It
+					processes data for us under a data processing agreement. Cloudflare runs a worldwide
+					network, so data can be processed outside the EU and EEA, including in the United States.
+					Those transfers rely on the EU-US Data Privacy Framework and the European Commission's
+					standard contractual clauses. We don't sell data or use it for advertising. We share it
+					with authorities only if the law requires it.
+				</p>
+				<h2 id="your-rights">Your rights</h2>
+				<p>
+					You can ask us for a copy of your data, to correct or delete it, to limit its use, or to
+					move it elsewhere. You can object to use that is based on legitimate interest. We make no
+					automated decisions about you. Write to
+					<a href="mailto:hello@failstage.com">hello@failstage.com</a>, and we answer within a
+					month.
+				</p>
+				<p>
+					You can complain to the Danish Data Protection Agency,
+					<a href="https://www.datatilsynet.dk/english">Datatilsynet</a>, or to the authority where
+					you live.
+				</p>
+				<h2 id="changes">Changes</h2>
+				<p>
+					We update this page when something changes, and email account holders about important
+					changes before they apply.
+				</p>
+			</article>
+			<nav class="contents" aria-labelledby="contents">
+				<p id="contents">On this page</p>
+				<ul>
+					<li><a href="#when-you-visit-failstage-com">When you visit failstage.com</a></li>
+					<li><a href="#when-you-have-an-account">When you have an account</a></li>
+					<li>
+						<a href="#when-you-use-a-site-that-has-the-failstage-script"
+							>When you use a site that has the Failstage script</a
+						>
+					</li>
+					<li><a href="#technical-logs">Technical logs</a></li>
+					<li><a href="#how-long-we-keep-it">How long we keep it</a></li>
+					<li><a href="#who-else-receives-it">Who else receives it</a></li>
+					<li><a href="#your-rights">Your rights</a></li>
+					<li><a href="#changes">Changes</a></li>
+				</ul>
+			</nav>
 		</main>
 		<footer>
-			<p><a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>
+			<p>
+				Our hosted version is invite only for now. Or host it yourself with Docker or on Cloudflare.
+				The server is AGPL, the script is MIT.
+			</p>
+			<nav aria-label="Footer">
+				<a href="/docs">Read the docs</a>
+				<a href="/test-api-outages">Testing API outages</a>
+				<a href="/terms">Terms</a>
+				<a href="/privacy" aria-current="page">Privacy policy</a>
+			</nav>
 		</footer>
 	</body>
 </html>
