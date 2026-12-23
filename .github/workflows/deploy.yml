@@ -23,9 +23,6 @@ jobs:
     environment:
       name: production
       url: https://${{ vars.FAILSTAGE_DOMAIN }}
-    concurrency:
-      group: production
-      cancel-in-progress: false
     env:
       FAILSTAGE_DOMAIN: ${{ vars.FAILSTAGE_DOMAIN }}
       FAILSTAGE_EMAIL_FROM: ${{ vars.FAILSTAGE_EMAIL_FROM }}
@@ -50,7 +47,8 @@ jobs:
             echo "::error::Add the secret CLOUDFLARE_API_TOKEN to the production environment."
             exit 1
           fi
-          # Approving an old run must not undo a newer deploy.
+          # Approving an old run must not undo a newer deploy. A concurrency group
+          # can't do this: a run that waits for approval would block newer ones.
           latest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
           if [ "$latest" != "$GITHUB_SHA" ]; then
             echo "::error::main has newer changes. Approve their deploy instead."
