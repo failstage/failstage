@@ -120,6 +120,8 @@ Open the cockpit, then the demo shop at `/demo/`. The shop handles some failures
 
 Every pull request runs all of these, and builds the Docker image. After a merge, `deploy.yml` runs them again, and then waits for approval in the `production` environment before it deploys failstage.com and app.failstage.com. It doesn't run in forks.
 
+To release an npm package, raise its version in `packages/*/package.json` and merge that. `publish.yml` then publishes it after approval in the `npm` environment.
+
 ## License
 
 The server and cockpit are under the [GNU Affero General Public License v3.0](LICENSE). If you change them and let others use them over a network, you must offer those people your changed source code. The app links to its source: point `SOURCE_URL` in `web/cockpit/sign-in.tsx` at yours.
