@@ -10,7 +10,7 @@
 		"directory": "packages/playwright"
 	},
 	"bin": {
-		"failstage": "./dist/cli.js"
+		"failstage": "dist/cli.js"
 	},
 	"files": [
 		"dist",
