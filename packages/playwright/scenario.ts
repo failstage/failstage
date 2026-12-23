@@ -10,6 +10,7 @@ import type {
 } from "../../src/shared/protocol.ts";
 import { FAULT_TYPES } from "../../src/shared/protocol.ts";
 import {
+	code,
 	describeFailures,
 	evidence,
 	likelyFixes,
@@ -212,9 +213,9 @@ export function judge(
 	for (const [route, allowed] of Object.entries(scenario.pages)) {
 		const severity = routes.get(route)?.severity ?? "untested";
 		if (severity === "untested") {
-			problems.push(`\`${route}\` wasn't visited, so it can't be judged.`);
+			problems.push(`${code(route)} wasn't visited, so it can't be judged.`);
 		} else if (RANK[severity] > RANK[allowed]) {
-			problems.push(`\`${route}\` is ${severity}, and may be ${allowed} at worst.`);
+			problems.push(`${code(route)} is ${severity}, and may be ${allowed} at worst.`);
 		}
 	}
 	const score = experiment.result?.score ?? 0;
@@ -225,7 +226,7 @@ export function judge(
 		const after = routes.get(before.route);
 		if (after && before.faultedRequests > 0 && RANK[after.severity] > RANK[before.severity]) {
 			problems.push(
-				`\`${before.route}\` got worse: ${before.severity} before, ${after.severity} now.`,
+				`${code(before.route)} got worse: ${before.severity} before, ${after.severity} now.`,
 			);
 		}
 	}
@@ -238,7 +239,7 @@ const cell = (text: string) => text.replaceAll("|", String.raw`\|`).replaceAll("
 
 function row(r: RouteResult): string {
 	const notes = evidence(r).join("; ") || "–";
-	return `| \`${r.route}\` | ${SEVERITY_NAMES[r.severity]} | ${cell(notes)} |`;
+	return `| ${cell(code(r.route))} | ${SEVERITY_NAMES[r.severity]} | ${cell(notes)} |`;
 }
 
 /** A summary for the terminal's job page and for pull requests. */

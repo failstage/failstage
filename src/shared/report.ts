@@ -46,7 +46,7 @@ export const SEVERITY_NAMES: Record<RouteResult["severity"], string> = {
 /** What was seen on a page, in words. */
 export function evidence(r: RouteResult): Array<string> {
 	const found = (r.checks ?? []).filter((c) => !c.ok).map((c) => `Check failed: ${c.label}`);
-	found.push(...r.errors.map((error) => `New error: \`${error.replaceAll("`", "'")}\``));
+	found.push(...r.errors.map((error) => `New error: ${code(error)}`));
 	if ((r.contentLoss ?? 0) >= 0.15) {
 		found.push(`${percent(r.contentLoss ?? 0)} of the page's text disappeared`);
 	}
@@ -100,6 +100,19 @@ export function likelyFixes(r: RouteResult, failures: Array<Failure>): Array<str
 	return fixes;
 }
 
+/** Blocks scripts, network access and forms inside a picture of a page. */
+const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">`;
+
+/** Pictures come from browsers that anyone may control, so the policy always comes first. */
+export function safePicture(html: string): string {
+	return `<!doctype html>${POLICY}${html.replace(/^\s*<!doctype[^>]*>/i, "").replaceAll(/<meta\b[^>]*>/gi, "")}`;
+}
+
+/** Text from web pages, which must not turn into links, mentions or terminal commands. */
+export function code(text: string): string {
+	return `\`${text.replaceAll("`", "'").replaceAll(/[\p{Cc}\p{Cf}]/gu, " ")}\``;
+}
+
 export interface Issue {
 	title: string;
 	body: string;
@@ -110,15 +123,15 @@ const bullets = (lines: Array<string>) => lines.map((line) => `- ${line}`).join(
 /** An issue that someone can act on without having seen the outage. */
 export function issueFor(experiment: Experiment, r: RouteResult, link: string): Issue {
 	const failures = experiment.failures.flatMap(({ targets, fault }) =>
-		targets.map((t) => `\`${t.method} ${t.origin}${t.path}\`: ${describeFault(fault)}`),
+		targets.map((t) => `${code(`${t.method} ${t.origin}${t.path}`)}: ${describeFault(fault)}`),
 	);
 	const fixes = likelyFixes(r, experiment.failures);
 	const what = describeTargets(experiment.failures.flatMap((f) => f.targets));
 	const sections = [
-		`\`${r.route}\` was **${SEVERITY_NAMES[r.severity].toLowerCase()}** in a simulated outage.`,
+		`${code(r.route)} was **${SEVERITY_NAMES[r.severity].toLowerCase()}** in a simulated outage.`,
 		`## What failed\n${bullets(failures)}`,
 		`## What happened\n${bullets(evidence(r))}`,
-		`## Steps to reproduce\n1. Start the outage above in Failstage for your own browser session.\n2. Open \`${r.route}\`.\n3. Compare the page with how it normally looks.`,
+		`## Steps to reproduce\n1. Start the outage above in Failstage for your own browser session.\n2. Open ${code(r.route)}.\n3. Compare the page with how it normally looks.`,
 		...(fixes.length > 0 ? [`## Where to look first\n${bullets(fixes)}`] : []),
 		`[See the result, with pictures](${link})`,
 	];

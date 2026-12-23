@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { Experiment, PageSnapshot, Project } from "../../src/shared/protocol.ts";
-import { resultLink } from "../../src/shared/report.ts";
+import { resultLink, safePicture } from "../../src/shared/report.ts";
 import type { Run } from "./index.ts";
 import { COMMENT_MARKER, ConfigError, judge, parseConfig, toMarkdown } from "./scenario.ts";
 import type { Scenario, Verdict } from "./scenario.ts";
@@ -107,7 +107,7 @@ interface Settings {
 
 async function runScenario(scenario: Scenario, settings: Settings): Promise<Verdict> {
 	const { client, command, timeout, branch, commit, base } = settings;
-	const label = `ci-${crypto.randomUUID().slice(0, 8)}`;
+	const label = `ci-${crypto.randomUUID()}`;
 	const query = new URLSearchParams({ scenario: scenario.name, branch: base });
 	const earlier = await client.call<Array<Experiment>>(`/experiments?${query}`);
 	const previous = earlier.find((e) => e.status === "done") ?? null;
@@ -154,9 +154,6 @@ async function runScenario(scenario: Scenario, settings: Settings): Promise<Verd
 const escapeHtml = (text: string) =>
 	text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
-/** Pictures come from web pages, so scripts and network access are blocked. */
-const POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`;
-
 async function writeReport(folder: string, verdicts: Array<Verdict>, client: Client) {
 	const sections: Array<string> = [];
 	for (const { scenario, experiment, problems } of verdicts) {
@@ -169,7 +166,7 @@ async function writeReport(folder: string, verdicts: Array<Verdict>, client: Cli
 				["before", "during"].map(async (phase) => {
 					const query = new URLSearchParams({ experiment: experiment.id, route: r.route, phase });
 					const picture = await client.call<PageSnapshot>(`/snapshot?${query}`).catch(() => null);
-					const html = picture?.html.replace("<!doctype html>", `<!doctype html>${POLICY}`) ?? "";
+					const html = picture ? safePicture(picture.html) : "";
 					return `<figure><figcaption>${phase}</figcaption><iframe sandbox srcdoc="${escapeHtml(html)}"></iframe></figure>`;
 				}),
 			);
@@ -181,7 +178,7 @@ async function writeReport(folder: string, verdicts: Array<Verdict>, client: Cli
 	mkdirSync(folder, { recursive: true });
 	writeFileSync(
 		`${folder}/index.html`,
-		`<!doctype html><html lang="en"><meta charset="utf-8"><title>Failstage report</title><style>body{font:15px system-ui;margin:32px}div{display:flex;gap:16px}figure{flex:1;margin:0}iframe{width:100%;height:480px;border:1px solid #ccc}</style><h1>Failstage report</h1>${sections.join("\n")}</html>`,
+		`<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; frame-src 'none'"><title>Failstage report</title><style>body{font:15px system-ui;margin:32px}div{display:flex;gap:16px}figure{flex:1;margin:0}iframe{width:100%;height:480px;border:1px solid #ccc}</style><h1>Failstage report</h1>${sections.join("\n")}</html>`,
 	);
 }
 
@@ -248,6 +245,10 @@ async function main(): Promise<void> {
 	if (!server || !token) {
 		fatal("set FAILSTAGE_URL and FAILSTAGE_TOKEN.");
 	}
+	const { protocol, hostname } = new URL(server);
+	if (protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
+		fatal("the server's address must start with https://, or the token could be read on the way.");
+	}
 	const { scenario: names } = values;
 	const missing = names?.find((name) => !config.scenarios.some((s) => s.name === name));
 	if (missing !== undefined) {
@@ -259,7 +260,8 @@ async function main(): Promise<void> {
 
 	if (values.baseline) {
 		console.log("\nfailstage: running the tests without an outage");
-		const run = { label: `ci-${crypto.randomUUID().slice(0, 8)}`, faults: [], baseline: true };
+		const run = { label: `ci-${crypto.randomUUID()}`, faults: [], baseline: true };
+		await client.call("/baseline", "POST", { label: run.label });
 		if (!(await runTests(config.command, run))) {
 			fatal("the tests fail even without an outage. Fix them first.");
 		}

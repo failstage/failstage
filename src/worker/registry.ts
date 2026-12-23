@@ -10,7 +10,7 @@ import type {
 	Team,
 	Workspace,
 } from "../shared/protocol.ts";
-import { SESSION_DAYS } from "./auth.ts";
+import { hashToken, SESSION_DAYS } from "./auth.ts";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -19,6 +19,9 @@ const INVITE_LIFETIME = 7 * DAY;
 /** Limits how much email one address or workspace can cause. */
 const LOGINS_PER_HOUR = 5;
 const INVITES_PER_DAY = 20;
+/** Wrong administrator tokens from one address before it has to wait. */
+const MAX_FAILURES = 10;
+const FAILURE_WINDOW = 15 * MINUTE;
 
 /** The built-in administrator, who signs in with ADMIN_TOKEN. */
 const ADMIN = "admin";
@@ -72,6 +75,8 @@ function toLimits(row: WorkspaceRow): Limits {
 /** Accounts, workspaces and projects. There is one instance, named "main". */
 export class Registry extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
+	/** Only in memory, so that addresses are never stored. */
+	private readonly failures = new Map<string, { count: number; until: number }>();
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -110,11 +115,16 @@ export class Registry extends DurableObject<Env> {
 				id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
 				name TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER
 			);
+			CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		`);
 		const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(projects)").toArray();
 		if (!columns.some(({ name }) => name === "workspace_id")) {
 			// Projects from before accounts existed belong to the administrator.
 			this.sql.exec(`ALTER TABLE projects ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '${MAIN}'`);
+		}
+		const tokenColumns = this.sql.exec<{ name: string }>("PRAGMA table_info(tokens)").toArray();
+		if (!tokenColumns.some(({ name }) => name === "created_by")) {
+			this.sql.exec("ALTER TABLE tokens ADD COLUMN created_by TEXT");
 		}
 		const now = Date.now();
 		this.sql.exec("INSERT OR IGNORE INTO users VALUES (?, '', 1, ?)", ADMIN, now);
@@ -125,10 +135,21 @@ export class Registry extends DurableObject<Env> {
 		);
 		this.sql.exec("INSERT OR IGNORE INTO members VALUES (?, ?, 'owner')", MAIN, ADMIN);
 		void ctx.blockConcurrencyWhile(async () => {
+			await this.endSessionsOfOldAdminToken(env.ADMIN_TOKEN);
 			if ((await ctx.storage.getAlarm()) === null) {
 				await ctx.storage.setAlarm(now + DAY);
 			}
 		});
+	}
+
+	/** A new administrator token must also end sessions that began with the old one. */
+	private async endSessionsOfOldAdminToken(token: string): Promise<void> {
+		const hash = await hashToken(`admin-session:${token}`);
+		const known = this.first<{ value: string }>("SELECT value FROM meta WHERE key = 'admin'");
+		if (known?.value !== hash) {
+			this.sql.exec("DELETE FROM sessions WHERE user_id = ?", ADMIN);
+			this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('admin', ?)", hash);
+		}
 	}
 
 	/** Once a day, deletes email addresses and links that are no longer needed. */
@@ -177,6 +198,24 @@ export class Registry extends DurableObject<Env> {
 			userId,
 			now + SESSION_DAYS * DAY,
 		);
+	}
+
+	/** Whether an address has guessed the administrator token too often. */
+	isBlocked(address: string): boolean {
+		const entry = this.failures.get(address);
+		return entry !== undefined && entry.until > Date.now() && entry.count >= MAX_FAILURES;
+	}
+
+	recordFailure(address: string): void {
+		const now = Date.now();
+		for (const [key, { until }] of this.failures) {
+			if (until <= now) {
+				this.failures.delete(key);
+			}
+		}
+		const entry = this.failures.get(address) ?? { count: 0, until: now + FAILURE_WINDOW };
+		entry.count++;
+		this.failures.set(address, entry);
 	}
 
 	signInAdmin(sessionHash: string): void {
@@ -458,6 +497,13 @@ export class Registry extends DurableObject<Env> {
 			workspaceId,
 			userId,
 		);
+		// Whoever leaves may still have a copy of the tokens they created.
+		this.sql.exec(
+			`DELETE FROM tokens WHERE created_by = ?
+			AND project_id IN (SELECT id FROM projects WHERE workspace_id = ?)`,
+			userId,
+			workspaceId,
+		);
 		return null;
 	}
 
@@ -629,18 +675,25 @@ export class Registry extends DurableObject<Env> {
 			.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, usedAt: r.used_at }));
 	}
 
-	createToken(projectId: string, name: string, hash: string): ApiToken | Failure {
+	createToken(
+		projectId: string,
+		name: string,
+		hash: string,
+		createdBy: string,
+	): ApiToken | Failure {
 		if (this.tokens(projectId).length >= TOKENS_PER_PROJECT) {
 			return { error: `A project can have ${TOKENS_PER_PROJECT} tokens. Delete one first.` };
 		}
 		const token = { id: crypto.randomUUID(), name, createdAt: Date.now(), usedAt: null };
 		this.sql.exec(
-			"INSERT INTO tokens VALUES (?, ?, ?, ?, ?, NULL)",
+			`INSERT INTO tokens (id, hash, project_id, name, created_at, created_by)
+			VALUES (?, ?, ?, ?, ?, ?)`,
 			token.id,
 			hash,
 			projectId,
 			name,
 			token.createdAt,
+			createdBy,
 		);
 		return token;
 	}

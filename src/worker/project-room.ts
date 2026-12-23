@@ -42,6 +42,11 @@ const SETTLING = 8000;
 /** Time for the last events to arrive when no page is left to watch. */
 const DRAINING = 1500;
 const MAX_BASELINES = 100;
+const BASELINE_WINDOW = 3_600_000;
+/** Pictures are large, so each uses up more of the daily limit than an event. */
+const PICTURE_COST = 20;
+/** Holds for every project, also those without a limit on events. */
+const PICTURES_PER_EXPERIMENT = 300;
 const MAX_SOCKETS = 1000;
 
 /** Survives hibernation, unlike fields of the class. */
@@ -150,6 +155,9 @@ export class ProjectRoom extends DurableObject<Env> {
 			CREATE TABLE IF NOT EXISTS silent (
 				exp TEXT NOT NULL, route TEXT NOT NULL, PRIMARY KEY (exp, route)
 			);
+			CREATE TABLE IF NOT EXISTS baseline_runs (
+				label TEXT PRIMARY KEY, until INTEGER NOT NULL
+			);
 			CREATE TABLE IF NOT EXISTS baselines (
 				route TEXT PRIMARY KEY, html TEXT NOT NULL, text INTEGER NOT NULL, nodes INTEGER NOT NULL,
 				width INTEGER NOT NULL, height INTEGER NOT NULL, t INTEGER NOT NULL
@@ -223,6 +231,11 @@ export class ProjectRoom extends DurableObject<Env> {
 			return;
 		}
 		if (message.type === "snapshot") {
+			const isExpected =
+				message.phase !== "baseline" || (session.label !== "" && this.isBaseline(session.label));
+			if (!isExpected || !this.withinDailyLimit(PICTURE_COST, attachment.maxEvents)) {
+				return;
+			}
 			this.saveSnapshot(message.experimentId, message.route, message.phase, message.snapshot);
 			this.broadcast({ type: "experiments", running: this.running() });
 			return;
@@ -248,6 +261,27 @@ export class ProjectRoom extends DurableObject<Env> {
 		if ((await this.ctx.storage.getAlarm()) === null) {
 			await this.scheduleAlarm();
 		}
+	}
+
+	/**
+	 * Automated tests compare pages with these pictures. Only a run that an
+	 * access token announced may record them, since project keys are public.
+	 */
+	expectBaseline(label: string): void {
+		this.sql.exec("DELETE FROM baseline_runs WHERE until < ?", Date.now());
+		this.sql.exec(
+			"INSERT OR REPLACE INTO baseline_runs VALUES (?, ?)",
+			label,
+			Date.now() + BASELINE_WINDOW,
+		);
+	}
+
+	private isBaseline(label: string): boolean {
+		return (
+			this.sql
+				.exec("SELECT 1 FROM baseline_runs WHERE label = ? AND until > ?", label, Date.now())
+				.toArray().length > 0
+		);
 	}
 
 	/** Adds a session to the running experiments that wait for its label. */
@@ -518,6 +552,17 @@ export class ProjectRoom extends DurableObject<Env> {
 		}
 		// Pictures are accepted only for an experiment that really exists.
 		if (this.experiments("id = ? AND status != 'done'", exp).length === 0) {
+			return;
+		}
+		const saved = this.sql
+			.exec<{ n: number }>(
+				"SELECT COUNT(*) AS n FROM snapshots WHERE exp = ? AND NOT (route = ? AND phase = ?)",
+				exp,
+				route,
+				phase,
+			)
+			.one().n;
+		if (saved >= PICTURES_PER_EXPERIMENT) {
 			return;
 		}
 		this.sql.exec(
