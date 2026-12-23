@@ -157,7 +157,10 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await cockpit.waitForTimeout(800);
 	await shoot(cockpit, "2-running");
 
+	// A page that reloads before the server has stopped the outage still gets it.
+	const stopped = cockpit.waitForResponse((response) => response.url().endsWith("/stop"));
 	await cockpit.getByRole("button", { name: "Stop outage" }).click();
+	await stopped;
 	await chosen.reload();
 	await expect(chosen.getByText("Picked for you")).toBeVisible();
 
