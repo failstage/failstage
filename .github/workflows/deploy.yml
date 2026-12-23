@@ -76,4 +76,11 @@ jobs:
           get "https://$FAILSTAGE_DOMAIN/api/config" | tee config.json
           jq --exit-status '.email and .termsUrl and .privacyUrl' config.json
           get --head "https://$FAILSTAGE_DOMAIN/" | grep --ignore-case "content-security-policy"
-          get "https://$FAILSTAGE_DOMAIN/sdk.js" | cmp - public/sdk.js
+          # Cloudflare can serve the previous script for a moment after a deploy.
+          for _ in {1..24}; do
+            get "https://$FAILSTAGE_DOMAIN/sdk.js" --output live-sdk.js
+            if cmp live-sdk.js public/sdk.js; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::The live sdk.js still isn't the one that was built."
+          exit 1
