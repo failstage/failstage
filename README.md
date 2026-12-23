@@ -62,6 +62,20 @@ A page counts as **broken** if it throws a new error or loses half of its text. 
 
 Predictions use earlier results only if the same endpoints failed in the same way. A page that copes with an error may still not cope with a request that never ends.
 
+### See where you stand
+
+The **Resilience** page brings the results together:
+
+- **The map** shows how your pages cope with each kind of failure of each service, and which ones nobody has tried. Choose a gap to prepare that outage. Only outages where one service failed in one way, for all requests, count here. A service is only called resilient after a test that covered at least 80% of the traffic at risk.
+- **Critical journeys** are paths that must survive, such as product, cart and checkout. You see every service that can stop them. A scenario in your automated tests fails if a critical journey breaks.
+- **Services that fail together**, such as everything in one cloud region, show their combined blast radius.
+
+The **Wiring** page draws which services your pages need, and which critical journeys pass through them. Choose one or more services to see everything their failure would reach, then prepare that outage.
+
+### Outages that unfold
+
+Real incidents change over time. Add stages to an outage, such as slow, then unreachable, then half of the requests failing. They share its time equally, and each page is judged by its worst moment.
+
 ### Say what matters
 
 Under **Checks**, list what must hold on a page during an outage, such as “Pay now can be used” or “doesn't show Loading…”. A failed check makes the page broken. If all checks hold, it is degraded at worst, and lost text no longer counts.
@@ -70,7 +84,7 @@ Under **Setup**, paste page views from your production analytics, so that scores
 
 ### Test every change
 
-[`@failstage/playwright`](packages/playwright) runs your Playwright tests during the outages you describe in a file, fails the build when a page gets worse, and comments on the pull request. It needs an access token, which you create under **Setup**.
+[`@failstage/playwright`](packages/playwright) runs your Playwright tests during the outages you describe in a file, fails the build when a page gets worse, and comments on the pull request. `npx failstage sweep` uses the same tests to try the failures that nobody has tested yet. It needs an access token, which you create under **Setup**.
 
 ### Requests that your server makes
 

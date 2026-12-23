@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { MIN_COVERAGE } from "../../src/shared/gaps.ts";
+import type { Gap } from "../../src/shared/gaps.ts";
 import type {
 	Experiment,
 	Failure,
@@ -8,10 +10,13 @@ import type {
 	Severity,
 	Target,
 } from "../../src/shared/protocol.ts";
+import type { Stage } from "../../src/shared/stages.ts";
+import { unfold } from "../../src/shared/stages.ts";
 import { FAULT_TYPES } from "../../src/shared/protocol.ts";
 import {
 	code,
 	describeFailures,
+	describeFault,
 	evidence,
 	likelyFixes,
 	percent,
@@ -106,15 +111,44 @@ function parseFault(value: unknown, where: string): Fault {
 	};
 }
 
-function parseFailure(value: Fields, where: string): Failure {
+/** `stages` describe an outage that changes over time, instead of one `fault`. */
+function parseStages(value: Fields, where: string): Array<Stage> {
+	const { stages, fault } = value;
+	if (stages === undefined) {
+		return [{ fault: parseFault(fault ?? "down", `${where}: fault`), seconds: null }];
+	}
+	if (fault !== undefined || !Array.isArray(stages) || stages.length === 0) {
+		throw new ConfigError(`${where}: stages must be a list, and replaces "fault".`);
+	}
+	return stages.map((entry, i): Stage => {
+		const at = `${where}: stage ${i + 1}`;
+		const stage = fields(entry, at);
+		onlyKnown(stage, ["fault", "seconds"], at);
+		const { seconds } = stage;
+		const isLast = i === stages.length - 1;
+		if (isLast ? seconds !== undefined : typeof seconds !== "number" || seconds < 1) {
+			throw new ConfigError(
+				isLast
+					? `${at} lasts until the outage ends, so leave out seconds.`
+					: `${at} needs a number of seconds.`,
+			);
+		}
+		return {
+			fault: parseFault(stage["fault"], `${at}: fault`),
+			seconds: isLast ? null : (seconds as number),
+		};
+	});
+}
+
+function parseFailure(value: Fields, where: string): Array<Failure> {
 	const targets = strings(value["targets"], `${where}: targets`);
 	if (targets.length === 0) {
 		throw new ConfigError(`${where}: add at least one target.`);
 	}
-	return {
-		targets: targets.map((target) => parseTarget(target, where)),
-		fault: parseFault(value["fault"] ?? "down", `${where}: fault`),
-	};
+	return unfold(
+		targets.map((target) => parseTarget(target, where)),
+		parseStages(value, where),
+	);
 }
 
 function parseScenario(value: unknown, index: number): Scenario {
@@ -123,11 +157,16 @@ function parseScenario(value: unknown, index: number): Scenario {
 	if (typeof name !== "string" || !name.trim()) {
 		throw new ConfigError(`Scenario ${index + 1} needs a name.`);
 	}
-	const known = ["name", "targets", "fault", "failures", "args", "mustPass", "pages", "maxScore"];
-	onlyKnown(f, known, name);
+	const settings = ["name", "args", "mustPass", "pages", "maxScore"];
+	const failure = ["targets", "fault", "stages"];
+	onlyKnown(f, [...settings, ...failure, "failures"], name);
 	const failures = Array.isArray(f["failures"])
-		? f["failures"].map((entry) => parseFailure(fields(entry, name), name))
-		: [parseFailure(f, name)];
+		? f["failures"].flatMap((entry) => {
+				const one = fields(entry, name);
+				onlyKnown(one, failure, name);
+				return parseFailure(one, name);
+			})
+		: parseFailure(f, name);
 	const pages: Record<string, Outcome> = {};
 	for (const [route, outcome] of Object.entries(fields(f["pages"] ?? {}, `${name}: pages`))) {
 		if (outcome !== "resilient" && outcome !== "degraded") {
@@ -149,20 +188,25 @@ function parseScenario(value: unknown, index: number): Scenario {
 	};
 }
 
-export function parseConfig(value: unknown): Config {
+/** A sweep finds its own scenarios, so it doesn't need any in the file. */
+export function parseConfig(value: unknown, needsScenarios = true): Config {
 	const f = fields(value, "The file");
 	onlyKnown(f, ["$schema", "server", "command", "timeout", "scenarios"], "The file");
-	const { server = null, timeout = 900, scenarios } = f;
+	const { server = null, timeout = 900, scenarios = [] } = f;
 	if (server !== null && (typeof server !== "string" || !URL.canParse(server))) {
 		throw new ConfigError("server must be an address, such as https://failstage.example.com.");
 	}
 	if (typeof timeout !== "number" || timeout < 5 || timeout > 1800) {
 		throw new ConfigError("timeout must be between 5 and 1800 seconds.");
 	}
-	if (!Array.isArray(scenarios) || scenarios.length === 0) {
+	if (!Array.isArray(scenarios) || (needsScenarios && scenarios.length === 0)) {
 		throw new ConfigError("Add at least one scenario.");
 	}
 	const parsed = scenarios.map(parseScenario);
+	const late = parsed.find((s) => s.failures.some(({ from = 0 }) => from >= timeout));
+	if (late) {
+		throw new ConfigError(`${late.name}: the last stage starts after the timeout.`);
+	}
 	if (new Set(parsed.map((s) => s.name)).size !== parsed.length) {
 		throw new ConfigError("Scenarios need different names, because results are compared by name.");
 	}
@@ -222,6 +266,13 @@ export function judge(
 	if (scenario.maxScore !== null && score > scenario.maxScore) {
 		problems.push(`The blast radius is ${score}, above the limit of ${scenario.maxScore}.`);
 	}
+	for (const { name, outcome, steps, brokenAt } of experiment.result?.journeys ?? []) {
+		if (name !== undefined && outcome === "broken") {
+			problems.push(
+				`The critical journey ${code(name)} breaks at ${code(steps[brokenAt ?? 0] ?? "")}.`,
+			);
+		}
+	}
 	for (const before of previous?.result?.routes ?? []) {
 		const after = routes.get(before.route);
 		if (after && before.faultedRequests > 0 && RANK[after.severity] > RANK[before.severity]) {
@@ -231,6 +282,18 @@ export function judge(
 		}
 	}
 	return { scenario, experiment, problems };
+}
+
+/** One scenario for each gap in what is known about the project. */
+export function sweepScenario({ origin, targets, fault }: Gap): Scenario {
+	return {
+		name: `Sweep: ${origin}, ${describeFault(fault).toLowerCase()}`,
+		failures: [{ targets, fault }],
+		args: [],
+		mustPass: false,
+		pages: {},
+		maxScore: null,
+	};
 }
 
 export const COMMENT_MARKER = "<!-- failstage -->";
@@ -274,4 +337,38 @@ export function toMarkdown(
 		return lines.join("\n\n");
 	});
 	return [COMMENT_MARKER, `## ${title}`, ...sections].join("\n\n");
+}
+
+/** What a sweep found. It explores, so nothing in it counts as failed. */
+export function sweepMarkdown(
+	verdicts: Array<Verdict>,
+	left: number,
+	linkTo: (experiment: Experiment) => string,
+): string {
+	const rows = verdicts.map(({ experiment }) => {
+		const hit = (experiment.result?.routes ?? []).filter((r) => r.faultedRequests > 0);
+		const bad = hit.filter((r) => RANK[r.severity] > 0);
+		const pages = bad.map((r) => `${code(r.route)} ${r.severity}`).join(", ");
+		const { coverage = 0 } = experiment.result ?? {};
+		let outcome = pages;
+		if (hit.length === 0) {
+			outcome = "Not tested: your tests don't make these requests";
+		} else if (!pages) {
+			outcome =
+				coverage < MIN_COVERAGE
+					? `Coped, but your tests only reached ${percent(coverage)} of the traffic at risk`
+					: "Coped";
+		}
+		return `| ${cell(describeFailures(experiment.failures))} | ${cell(outcome)} | [Result](${linkTo(experiment)}) |`;
+	});
+	const rest =
+		left === 0
+			? "No untested failures are left among the kinds you chose."
+			: `${left} more ${left === 1 ? "failure is" : "failures are"} untested. Sweep again to continue.`;
+	return [
+		COMMENT_MARKER,
+		"## Outage sweep",
+		["| What failed | Pages | |", "| --- | --- | --- |", ...rows].join("\n"),
+		rest,
+	].join("\n\n");
 }

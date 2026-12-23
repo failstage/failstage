@@ -8,16 +8,21 @@ import { CollapseIcon, useCollapsed } from "./collapse.tsx";
 import { Menu, MenuLink } from "./menu.tsx";
 import { OutageView } from "./outage.tsx";
 import { AdminView, TeamView } from "./people.tsx";
+import { ResilienceView } from "./resilience.tsx";
+import type { Plan } from "./resilience.tsx";
 import { PROJECT_PAGES, projectLink, useRoute } from "./route.ts";
 import type { ProjectPage } from "./route.ts";
 import { ServicesView } from "./services.tsx";
 import { ChecksView, RepositoryForm, TokensForm, TrafficForm } from "./settings.tsx";
 import { Logo, Footer, OpenLink, SignIn, takeLink } from "./sign-in.tsx";
 import { HistoryView, ProjectForm, SetupView, UsageView } from "./views.tsx";
+import { WiringView } from "./wiring.tsx";
 import "./styles.css";
 
 const PAGE_NAMES: Record<ProjectPage, string> = {
 	outages: "Outages",
+	resilience: "Resilience",
+	wiring: "Wiring",
 	checks: "Checks",
 	services: "Services",
 	usage: "Usage",
@@ -51,6 +56,9 @@ function StopBar({ projectId }: { projectId: string }) {
 
 const ICONS = {
 	outages: "M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z",
+	resilience:
+		"M2.5 2.5h4.2v4.2H2.5zM9.3 2.5h4.2v4.2H9.3zM2.5 9.3h4.2v4.2H2.5zM9.3 9.3h4.2v4.2H9.3z",
+	wiring: "M2 3.5h3M2 12.5h3M11 8h3M5 3.5c4 0 2 4.5 6 4.5M5 12.5c4 0 2-4.5 6-4.5",
 	checks: "M3 4l1.2 1.2L6.5 3M9 4.5h5M3 11l1.2 1.2L6.5 10M9 11.5h5",
 	services: "M2.5 2.5h11v4.2h-11zM2.5 9.3h11v4.2h-11zM5 4.6h.1M5 11.4h.1",
 	usage: "M3 13.5V9M8 13.5v-11M13 13.5V6",
@@ -128,6 +136,12 @@ function ProjectPages({
 	onChanged: () => void;
 }) {
 	const state = useProject(project.id);
+	/** What another page suggested to test. It fills in the Outages page once. */
+	const [plan, setPlan] = useState<Plan | null>(null);
+	const prepare = (chosen: Plan) => {
+		setPlan(chosen);
+		location.hash = projectLink(project.id, "outages");
+	};
 	const isNew = state.overview?.visits === 0;
 	const page = chosen ?? (isNew ? "setup" : "outages");
 	const online = state.sessions.length;
@@ -154,7 +168,11 @@ function ProjectPages({
 						{online === 1 ? "1 session online" : `${online} sessions online`}
 					</span>
 				</PageTitle>
-				{page === "outages" && <OutageView projectId={project.id} state={state} />}
+				{page === "outages" && <OutageView projectId={project.id} state={state} plan={plan} />}
+				{page === "resilience" && <ResilienceView {...settings} onPlan={prepare} />}
+				{page === "wiring" && (
+					<WiringView projectId={project.id} overview={state.overview} onPlan={prepare} />
+				)}
 				{page === "usage" && <UsageView overview={state.overview} />}
 				{page === "checks" && <ChecksView {...settings} />}
 				{page === "services" && <ServicesView {...settings} />}

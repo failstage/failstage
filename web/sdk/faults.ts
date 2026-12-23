@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { matchesTarget } from "../../src/shared/paths.ts";
+import { failuresKey, matchesTarget } from "../../src/shared/paths.ts";
 import type { ActiveFault, Fault, Target } from "../../src/shared/protocol.ts";
 import type { HeldFault } from "./server-cookie.ts";
 
@@ -8,7 +8,16 @@ const STORAGE_KEY = "failstage:faults";
 export interface ChosenFault {
 	experimentId: string;
 	fault: Fault;
+	/** Tells the stages of one outage apart. */
+	stage: number;
+	/** The same for as long as this fault is held, also after a page load. */
+	key: string;
 }
+
+const keyOf = (held: HeldFault) => `${held.experimentId} ${held.from ?? 0} ${failuresKey([held])}`;
+
+/** Faults of later stages are held from the start, but do nothing yet. */
+const isActive = (held: HeldFault, now: number) => (held.since ?? 0) <= now && held.until > now;
 
 /**
  * Holds the active faults. They are designed to stop by themselves: each has
@@ -17,9 +26,10 @@ export interface ChosenFault {
 export class FaultStore {
 	private held: Array<HeldFault> = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
-	private readonly releases = new Set<() => void>();
+	/** What waits for a fault to end, with the fault's key. */
+	private readonly releases = new Map<() => void, string>();
 	onChange: (held: Array<HeldFault>) => void = () => {};
-	/** Runs when an outage begins, but not when a page loads during one. */
+	/** Runs when an outage or its next stage begins, but not when a page loads. */
 	onStart: () => void = () => {};
 
 	/** Restores faults after a page load, so that early requests fail too. */
@@ -34,18 +44,16 @@ export class FaultStore {
 	}
 
 	set(active: Array<ActiveFault>): void {
-		const ids = new Set(active.map((f) => f.experimentId));
 		const known = new Set(this.held.map((f) => f.experimentId));
 		const started = active.some((f) => !known.has(f.experimentId));
-		const ended = this.held.some((f) => !ids.has(f.experimentId));
-		this.held = active.map(({ remainingMs, ...rest }) => ({
+		const now = Date.now();
+		this.held = active.map(({ remainingMs, startsInMs, ...rest }) => ({
 			...rest,
-			until: Date.now() + remainingMs,
+			...(startsInMs === undefined ? null : { since: now + startsInMs }),
+			until: now + remainingMs,
 		}));
 		this.save();
-		if (ended) {
-			this.release();
-		}
+		this.release();
 		this.schedule();
 		this.onChange(this.held);
 		if (started) {
@@ -63,28 +71,34 @@ export class FaultStore {
 	}
 
 	choose(request: Target): ChosenFault | null {
+		const now = Date.now();
 		for (const held of this.held) {
 			if (
-				held.until > Date.now() &&
+				isActive(held, now) &&
 				held.targets.some((target) => matchesTarget(target, request)) &&
 				Math.random() < held.fault.probability
 			) {
-				return { experimentId: held.experimentId, fault: held.fault };
+				const { experimentId, fault, from = 0 } = held;
+				return { experimentId, fault, stage: from, key: keyOf(held) };
 			}
 		}
 		return null;
 	}
 
-	/** Runs `callback` when the outage ends. Returns a function to cancel. */
-	whenReleased(callback: () => void): () => void {
-		this.releases.add(callback);
+	/** Runs `callback` when the fault ends. Returns a function to cancel. */
+	whenReleased({ key }: ChosenFault, callback: () => void): () => void {
+		this.releases.set(callback, key);
 		return () => this.releases.delete(callback);
 	}
 
+	/** Lets go of whatever waits for a fault that is over. */
 	private release(): void {
-		const callbacks = [...this.releases];
-		this.releases.clear();
-		for (const callback of callbacks) {
+		const now = Date.now();
+		const active = new Set(this.held.filter((f) => isActive(f, now)).map(keyOf));
+		// A callback can add another, so decide first which ones to run.
+		const over = [...this.releases].filter(([, key]) => !active.has(key));
+		for (const [callback] of over) {
+			this.releases.delete(callback);
 			callback();
 		}
 	}
@@ -106,16 +120,23 @@ export class FaultStore {
 		if (this.held.length === 0) {
 			return;
 		}
-		const next = Math.min(...this.held.map((f) => f.until));
+		const scheduledAt = Date.now();
+		const isPending = ({ since = 0 }: HeldFault) => since > scheduledAt;
+		const next = Math.min(...this.held.map((f) => (isPending(f) ? f.since! : f.until)));
 		this.timer = setTimeout(
 			() => {
-				this.held = this.held.filter((f) => f.until > Date.now());
+				const now = Date.now();
+				const begins = this.held.some((f) => isPending(f) && isActive(f, now));
+				this.held = this.held.filter((f) => f.until > now);
 				this.save();
 				this.release();
 				this.schedule();
 				this.onChange(this.held);
+				if (begins) {
+					this.onStart();
+				}
 			},
-			Math.max(0, next - Date.now()),
+			Math.max(0, next - scheduledAt),
 		);
 	}
 }

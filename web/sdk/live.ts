@@ -65,10 +65,11 @@ function copy(event: Event): Event {
 	return new Event(event.type);
 }
 
-/** Calls back after the delay, or when the outage ends if there is none. */
-function later({ fault }: ChosenFault, faults: FaultStore, callback: () => void): () => void {
+/** Calls back after the delay, or when the fault ends if there is none. */
+function later(chosen: ChosenFault, faults: FaultStore, callback: () => void): () => void {
+	const { fault } = chosen;
 	if (fault.type === "hang") {
-		return faults.whenReleased(callback);
+		return faults.whenReleased(chosen, callback);
 	}
 	const timer = setTimeout(callback, fault.type === "latency" ? fault.latencyMs : 20);
 	return () => clearTimeout(timer);
@@ -229,7 +230,7 @@ function patchEventSource(hooks: LiveHooks): void {
 			}
 			state = isFinal ? 2 : CONNECTING;
 			if (!isFinal) {
-				stopWaiting = hooks.faults.whenReleased(connect);
+				stopWaiting = hooks.faults.whenReleased(chosen, connect);
 			}
 			emit(fake, new Event("error"));
 		});

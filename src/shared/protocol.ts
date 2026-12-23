@@ -43,6 +43,10 @@ export interface Target {
 export interface Failure {
 	targets: Array<Target>;
 	fault: Fault;
+	/** Seconds into the outage, for one that unfolds in stages. */
+	from?: number;
+	/** Without it, the failure lasts until the outage ends. */
+	to?: number;
 }
 
 /** What the SDK needs in order to apply one failure of an experiment. */
@@ -53,6 +57,8 @@ export interface ActiveFault extends Failure {
 	 * user's machine can't extend an outage.
 	 */
 	remainingMs: number;
+	/** Time until it begins. Zero or less if it already has. */
+	startsInMs?: number;
 }
 
 export type CheckKind = "text" | "element" | "enabled" | "absent";
@@ -160,6 +166,22 @@ export interface RoutePrediction {
 export interface Journey {
 	steps: Array<string>;
 	sessions: number;
+	/** Only journeys that the team marked as critical have one. */
+	name?: string;
+}
+
+/** A path through the app that must survive any single service failing. */
+export interface CriticalJourney {
+	id: string;
+	name: string;
+	steps: Array<string>;
+}
+
+/** Services that would fail together, such as those in one cloud region. */
+export interface ServiceGroup {
+	id: string;
+	name: string;
+	origins: Array<string>;
 }
 
 export interface JourneyPrediction extends Journey {
@@ -277,7 +299,51 @@ export interface ServiceStats {
 	history: Array<{ id: string; name: string; at: number; score: number }>;
 }
 
+/** What is known about one kind of failure of one service. */
+export interface ResilienceCell {
+	/** The worst of the latest results. Null if there are none. */
+	severity: "broken" | "degraded" | "resilient" | null;
+	at: number | null;
+	experimentId: string | null;
+	/** Endpoints that this failure can happen to. */
+	total: number;
+	untested: Array<Target>;
+	/** Page visits out of 100 that the untested endpoints could break. */
+	score: number;
+	/** A critical journey uses one of the untested endpoints. */
+	critical: boolean;
+	tried: boolean;
+}
+
+export interface ServiceResilience {
+	origin: string;
+	atRisk: number;
+	/** Without the failures that can't happen to this service. */
+	cells: Partial<Record<FaultType, ResilienceCell>>;
+}
+
+export interface JourneyRisk extends CriticalJourney {
+	/** Steps that nobody has visited, often because of a typing mistake. */
+	unseen: Array<string>;
+	services: Array<{
+		origin: string;
+		/** The steps that call it. */
+		steps: Array<string>;
+		outcomes: Array<{ type: FaultType; severity: Severity; step: string; experimentId: string }>;
+		untested: Array<FaultType>;
+	}>;
+}
+
+export interface GroupStats extends ServiceGroup {
+	/** Page visits out of 100 that could break if all of them fail. */
+	score: number;
+	/** The latest outage of exactly these services. */
+	lastTest: { id: string; at: number; score: number } | null;
+}
+
 export interface ProjectSettings {
+	journeys: Array<CriticalJourney>;
+	groups: Array<ServiceGroup>;
 	checks: Array<Check>;
 	/** Page visits in production, by route. Null to use the recorded visits. */
 	traffic: Record<string, number> | null;
@@ -293,6 +359,9 @@ export interface Overview {
 	unseenTraffic: number;
 	suggestions: Array<Suggestion>;
 	services: Array<ServiceStats>;
+	resilience: Array<ServiceResilience>;
+	journeyRisks: Array<JourneyRisk>;
+	groups: Array<GroupStats>;
 	visits: number;
 	since: number | null;
 	routes: Array<RouteStats>;

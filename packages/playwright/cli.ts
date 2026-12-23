@@ -3,21 +3,42 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import type { Experiment, PageSnapshot, Project } from "../../src/shared/protocol.ts";
+import { COMMON_FAULTS, findGaps } from "../../src/shared/gaps.ts";
+import { FAULT_TYPES } from "../../src/shared/protocol.ts";
+import type {
+	Experiment,
+	FaultType,
+	Overview,
+	PageSnapshot,
+	Project,
+} from "../../src/shared/protocol.ts";
+import { windowOf } from "../../src/shared/stages.ts";
 import { resultLink, safePicture } from "../../src/shared/report.ts";
 import type { Run } from "./index.ts";
-import { COMMENT_MARKER, ConfigError, judge, parseConfig, toMarkdown } from "./scenario.ts";
+import {
+	COMMENT_MARKER,
+	ConfigError,
+	judge,
+	parseConfig,
+	sweepMarkdown,
+	sweepScenario,
+	toMarkdown,
+} from "./scenario.ts";
 import type { Scenario, Verdict } from "./scenario.ts";
 
-const HELP = `Usage: failstage run [options]
+const HELP = `Usage: failstage <run|sweep> [options]
 
-Runs your tests once without an outage, then once during each scenario.
+run    Runs your tests once without an outage, then once during each scenario
+sweep  Finds failures that nobody has tried, and runs your tests during those
 
   --config <file>    Scenarios to run (default: failstage.json)
   --scenario <name>  Run only this scenario. Can be repeated
   --base <branch>    Compare with this branch (default: the pull request's, or main)
   --report <folder>  Save a report with pictures here
   --comment          Comment on the pull request. Needs GITHUB_TOKEN
+  --limit <number>   For sweep: how many failures to try (default: 5)
+  --fault <type>     For sweep: only this kind of failure. Can be repeated
+  --service <origin> For sweep: only this service. Can be repeated
   --no-baseline      Skip the first run, and use what was recorded earlier
 
 Environment
@@ -130,12 +151,17 @@ async function runScenario(scenario: Scenario, settings: Settings): Promise<Verd
 	process.once("SIGTERM", onSignal);
 	let passed: boolean;
 	// This machine's clock decides, as in the browser. The server's may differ.
-	const until = Date.now() + timeout * 1000;
+	const since = Date.now();
+	const until = since + timeout * 1000;
 	try {
 		passed = await runTests([...command, ...scenario.args], {
 			label,
 			baseline: false,
-			faults: scenario.failures.map((failure) => ({ ...failure, experimentId: started.id, until })),
+			faults: scenario.failures.map((failure) => ({
+				...failure,
+				...windowOf(failure, since, until),
+				experimentId: started.id,
+			})),
 		});
 	} finally {
 		process.off("SIGINT", onSignal);
@@ -218,6 +244,41 @@ async function comment(markdown: string): Promise<void> {
 		: send(list, "POST", { body: markdown }));
 }
 
+interface SweepOptions {
+	limit: number;
+	faults: ReadonlyArray<FaultType>;
+	services: Array<string> | undefined;
+}
+
+function sweepOptions(values: {
+	limit: string;
+	fault?: Array<string> | undefined;
+	service?: Array<string> | undefined;
+}): SweepOptions {
+	const limit = Number(values.limit);
+	if (!Number.isInteger(limit) || limit < 1) {
+		fatal("--limit must be a whole number above 0.");
+	}
+	const faults = (values.fault ?? COMMON_FAULTS).map(
+		(name) =>
+			FAULT_TYPES.find((type) => type === name) ??
+			fatal(`--fault must be one of: ${FAULT_TYPES.join(", ")}.`),
+	);
+	return { limit, faults, services: values.service };
+}
+
+async function gapsOf(client: Client, { faults, services }: SweepOptions) {
+	const { resilience } = await client.call<Overview>("/overview");
+	const unknown = services?.find((name) => !resilience.some((s) => s.origin === name));
+	if (unknown !== undefined) {
+		fatal(`no requests to ${unknown} have been recorded.`);
+	}
+	return findGaps(
+		resilience.filter((s) => !services || services.includes(s.origin)),
+		faults,
+	);
+}
+
 async function main(): Promise<void> {
 	const { values, positionals } = parseArgs({
 		allowPositionals: true,
@@ -229,17 +290,27 @@ async function main(): Promise<void> {
 			report: { type: "string" },
 			comment: { type: "boolean", default: false },
 			baseline: { type: "boolean", default: true },
+			limit: { type: "string", default: "5" },
+			fault: { type: "string", multiple: true },
+			service: { type: "string", multiple: true },
 			help: { type: "boolean", short: "h", default: false },
 		},
 	});
-	if (values.help || positionals[0] !== "run") {
+	const [command = ""] = positionals;
+	if (values.help || !["run", "sweep"].includes(command)) {
 		console.log(HELP);
 		process.exit(values.help ? 0 : 2);
 	}
-	if (!existsSync(values.config)) {
+	const isSweep = command === "sweep";
+	const options = sweepOptions(values);
+	const hasConfig = existsSync(values.config);
+	if (!hasConfig && !isSweep) {
 		fatal(`${values.config} doesn't exist.`);
 	}
-	const config = parseConfig(JSON.parse(readFileSync(values.config, "utf8")));
+	const config = parseConfig(
+		hasConfig ? JSON.parse(readFileSync(values.config, "utf8")) : {},
+		!isSweep,
+	);
 	const server = (env["FAILSTAGE_URL"] ?? config.server ?? "").replace(/\/+$/, "");
 	const token = env["FAILSTAGE_TOKEN"];
 	if (!server || !token) {
@@ -250,11 +321,13 @@ async function main(): Promise<void> {
 		fatal("the server's address must start with https://, or the token could be read on the way.");
 	}
 	const { scenario: names } = values;
+	if (isSweep && names) {
+		fatal("--scenario is for run. A sweep makes its own scenarios.");
+	}
 	const missing = names?.find((name) => !config.scenarios.some((s) => s.name === name));
 	if (missing !== undefined) {
 		fatal(`there is no scenario called "${missing}".`);
 	}
-	const scenarios = config.scenarios.filter((s) => !names || names.includes(s.name));
 	const client = new Client(server, token);
 	const project = await client.call<Project>("");
 
@@ -274,13 +347,27 @@ async function main(): Promise<void> {
 		commit: env["GITHUB_SHA"] || git("rev-parse", "HEAD"),
 		base: values.base ?? (env["GITHUB_BASE_REF"] || "main"),
 	};
+	// The first run may have shown requests that weren't known before.
+	const scenarios = isSweep
+		? (await gapsOf(client, options)).slice(0, options.limit).map(sweepScenario)
+		: config.scenarios.filter((s) => !names || names.includes(s.name));
+	if (scenarios.length === 0) {
+		console.log("\nfailstage: nothing left to try. Every failure of these kinds has a result.");
+		return;
+	}
 	const verdicts: Array<Verdict> = [];
 	for (const scenario of scenarios) {
 		console.log(`\nfailstage: ${scenario.name}`);
 		verdicts.push(await runScenario(scenario, settings));
 	}
 
-	const markdown = toMarkdown(verdicts, (e) => resultLink(server, project.id, e.id));
+	if (isSweep && verdicts.every((v) => v.experiment.sessionIds.length === 0)) {
+		fatal(verdicts[0]?.problems[0] ?? "no page connected.");
+	}
+	const linkTo = (e: Experiment) => resultLink(server, project.id, e.id);
+	const markdown = isSweep
+		? sweepMarkdown(verdicts, (await gapsOf(client, options)).length, linkTo)
+		: toMarkdown(verdicts, linkTo);
 	console.log(`\n${markdown.replace(`${COMMENT_MARKER}\n\n`, "")}\n`);
 	if (env["GITHUB_STEP_SUMMARY"]) {
 		appendFileSync(env["GITHUB_STEP_SUMMARY"], `${markdown}\n`);
@@ -291,7 +378,7 @@ async function main(): Promise<void> {
 	if (values.comment) {
 		await comment(markdown);
 	}
-	process.exitCode = verdicts.some((v) => v.problems.length > 0) ? 1 : 0;
+	process.exitCode = !isSweep && verdicts.some((v) => v.problems.length > 0) ? 1 : 0;
 }
 
 main().catch((error: unknown) => {

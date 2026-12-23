@@ -8,6 +8,8 @@ const MAX_LENGTH = 3500;
 
 export interface HeldFault extends Failure {
 	experimentId: string;
+	/** When a later stage of an outage begins. Without it, the fault is active. */
+	since?: number;
 	/** When the fault ends, even if nothing says so. */
 	until: number;
 }

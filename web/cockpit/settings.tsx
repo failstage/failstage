@@ -14,7 +14,7 @@ interface Props {
 }
 
 /** Saves some settings, and keeps the message about how it went. */
-function useSave({ projectId, onSaved }: Props) {
+export function useSave({ projectId, onSaved }: Pick<Props, "projectId" | "onSaved">) {
 	const [message, setMessage] = useState("");
 	const [error, setError] = useState("");
 	async function save(changes: object, done: string): Promise<boolean> {

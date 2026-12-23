@@ -1,8 +1,8 @@
+import { COMMON_FAULTS, defaultFault } from "./gaps.ts";
 import { faultKey } from "./paths.ts";
 import type {
 	EndpointStats,
 	ExperimentResult,
-	Fault,
 	Journey,
 	JourneyPrediction,
 	JourneyResult,
@@ -89,17 +89,7 @@ export function trafficShare(
 	return (route) => (total === 0 ? 0 : (source.get(route) ?? 0) / total);
 }
 
-/** Results that tested less of the traffic at risk say too little to rely on. */
-export const MIN_COVERAGE = 0.8;
-
-const FAULT = { status: 503, latencyMs: 5000, probability: 1 };
-/** The failures that real services have most often. */
-const COMMON: ReadonlyArray<Fault> = [
-	{ ...FAULT, type: "down" },
-	{ ...FAULT, type: "hang" },
-	{ ...FAULT, type: "http" },
-	{ ...FAULT, type: "latency" },
-];
+const COMMON = COMMON_FAULTS.map(defaultFault);
 const STALE = 30 * 86_400_000;
 
 /** What to test next: one failure per endpoint, the most valuable first. */
@@ -302,13 +292,13 @@ export function verify(
 		}
 	}
 
-	const journeys: Array<JourneyResult> = prediction.journeys.map(({ steps, sessions }) => {
+	const journeys: Array<JourneyResult> = prediction.journeys.map(({ firstHit: _, ...journey }) => {
+		const { steps } = journey;
 		const outcomes = steps.map((step) => severities.get(step) ?? "unaffected");
 		const brokenAt = outcomes.indexOf("broken");
 		const outcome = order.find((s) => s !== "unaffected" && outcomes.includes(s));
 		return {
-			steps,
-			sessions,
+			...journey,
 			outcome: outcome ?? "unaffected",
 			brokenAt: brokenAt === -1 ? null : brokenAt,
 		};

@@ -55,11 +55,42 @@ FAILSTAGE_TOKEN=fs_… npx failstage run
 
 The tests run once without an outage, to record how pages normally look, and then once per scenario.
 
+### Outages in stages
+
+Use `stages` instead of `fault` for an outage that changes over time. The last stage lasts until the outage ends, so it has no `seconds`.
+
+```json
+{
+	"name": "Search incident",
+	"targets": ["https://search.example.com"],
+	"stages": [
+		{ "fault": "latency", "seconds": 60 },
+		{ "fault": "down", "seconds": 60 },
+		{ "fault": { "type": "down", "probability": 0.5 } }
+	]
+}
+```
+
+The time counts from the start of the outage and not of each test, so later stages only reach tests that still run by then.
+
+## Find what you haven't tested
+
+```sh
+npx failstage sweep
+```
+
+This looks for failures that nobody has tried, runs your tests during the most valuable ones, and fills in the map on the project's **Resilience** page. Services that critical journeys need come first. It only needs `server` and `command` from `failstage.json`, and no scenarios.
+
+Your tests run once for each failure, plus once without an outage. By default it tries 5 failures and only the common kinds: `down`, `hang`, `http` and `latency`. Change that with `--limit 10`, `--fault empty` or `--service https://api.example.com`.
+
+A sweep explores, so broken pages don't fail the build. Add a scenario for what must keep working. If your tests don't reach enough of the traffic at risk, the failure stays untested in the map, and the sweep says so.
+
 ## When it fails
 
 - a page is worse than `pages` allows, or nobody visited it
 - the blast radius is above `maxScore`
 - tests fail and the scenario has `mustPass`
+- a critical journey breaks, which you mark on the **Resilience** page
 - a page got worse than in the latest run of the same scenario on the base branch
 - no request was affected, because then nothing was tested
 
@@ -67,6 +98,7 @@ The tests run once without an outage, to record how pages normally look, and the
 | --------------------- | ------------------------------------------------------------------------------------------ |
 | `targets`             | `GET https://host/path` for an endpoint, `https://host` for a whole service                |
 | `fault`               | `down`, `http`, `latency`, `hang`, `empty`, `malformed`, `partial` or `graphql`            |
+| `stages`              | Replaces `fault` with several, each with `seconds` except the last                         |
 | `args`                | Added to the command for this scenario                                                     |
 | `pages`               | The worst outcome allowed for each page: `resilient` or `degraded`                         |
 | `timeout` (top level) | Time limit of each outage in seconds, 900 by default. It must be longer than your test run |

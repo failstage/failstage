@@ -21,8 +21,13 @@ function abortReason(signal: AbortSignal): unknown {
 	return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
-/** Waits for `ms`, or until the outage ends when `ms` is null. */
-function pause(ms: number | null, signal: AbortSignal | undefined, faults: FaultStore) {
+/** Waits for `ms`, or until the fault ends when `ms` is null. */
+function pause(
+	ms: number | null,
+	signal: AbortSignal | undefined,
+	faults: FaultStore,
+	chosen: ChosenFault,
+) {
 	return new Promise<void>((resolve, reject) => {
 		if (signal?.aborted) {
 			reject(abortReason(signal));
@@ -42,7 +47,7 @@ function pause(ms: number | null, signal: AbortSignal | undefined, faults: Fault
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
 		if (ms === null) {
-			cancelRelease = faults.whenReleased(finish);
+			cancelRelease = faults.whenReleased(chosen, finish);
 		} else {
 			timer = setTimeout(finish, ms);
 		}
@@ -59,17 +64,18 @@ export function patchFetch(hooks: Hooks): void {
 	const original = window.fetch;
 
 	async function withFault(
-		{ fault }: ChosenFault,
+		chosen: ChosenFault,
 		call: () => Promise<Response>,
 		signal: AbortSignal | undefined,
 		url: string,
 	): Promise<Response> {
+		const { fault } = chosen;
 		if (fault.type === "latency") {
-			await pause(fault.latencyMs, signal, hooks.faults);
+			await pause(fault.latencyMs, signal, hooks.faults, chosen);
 			return call();
 		}
 		if (fault.type === "hang") {
-			await pause(null, signal, hooks.faults);
+			await pause(null, signal, hooks.faults, chosen);
 			throw new TypeError(NETWORK_ERROR);
 		}
 		if (fault.type === "partial") {
@@ -80,7 +86,7 @@ export function patchFetch(hooks: Hooks): void {
 			return reply(strip(await real.text()), 200, url);
 		}
 		// Answer on a later tick, as a real network would.
-		await pause(20, signal, hooks.faults);
+		await pause(20, signal, hooks.faults, chosen);
 		const synthetic = syntheticReply(fault);
 		if (!synthetic) {
 			throw new TypeError(NETWORK_ERROR);
@@ -292,7 +298,7 @@ export function patchXhr(hooks: Hooks): void {
 				}, delay);
 			}
 			if (ms === null) {
-				cancelRelease = hooks.faults.whenReleased(() => {
+				cancelRelease = hooks.faults.whenReleased(chosen, () => {
 					stop();
 					then();
 				});
