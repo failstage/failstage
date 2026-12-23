@@ -179,11 +179,13 @@ export function HistoryView({
 export function ProjectForm({
 	project,
 	path,
+	canDelete = false,
 	onSaved,
 }: {
 	/** Null to create one. */
 	project: Project | null;
 	path: string;
+	canDelete?: boolean;
 	/** Gets null after the project was deleted. */
 	onSaved: (project: Project | null) => void;
 }) {
@@ -225,7 +227,10 @@ export function ProjectForm({
 				<button type="submit" className="primary">
 					{project ? "Save changes" : "Create project"}
 				</button>
-				{project && (
+				{project && !canDelete && (
+					<span className="muted end">Only an owner can delete this project.</span>
+				)}
+				{project && canDelete && (
 					<ConfirmButton
 						className="danger-quiet end"
 						title={`Delete ${project.name}?`}
@@ -255,11 +260,13 @@ export function ProjectForm({
 export function SetupView({
 	project,
 	online,
+	isOwner,
 	onSaved,
 	children,
 }: {
 	project: Project;
 	online: number;
+	isOwner: boolean;
 	onSaved: () => void;
 	children: ReactNode;
 }) {
@@ -315,6 +322,7 @@ export function SetupView({
 				key={project.id}
 				project={project}
 				path={`/projects/${project.id}`}
+				canDelete={isOwner}
 				onSaved={onSaved}
 			/>
 		</div>
