@@ -146,40 +146,43 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 							<td className="muted">{m.role === "owner" ? "Owner" : "Member"}</td>
 							<td className="num">
 								{isOwner && m.userId !== account.userId && m.email && (
-									<ConfirmButton
-										className="link"
-										title={
-											m.role === "owner" ? `Make ${m.email} a member?` : `Make ${m.email} an owner?`
-										}
-										text={
-											m.role === "owner"
-												? "They can no longer invite or remove people, or delete projects."
-												: "They can invite and remove people, including you, and delete projects."
-										}
-										action={m.role === "owner" ? "Make member" : "Make owner"}
-										onConfirm={() =>
-											void change(() =>
-												call(`${base}/members/${m.userId}`, "PUT", {
-													role: m.role === "owner" ? "member" : "owner",
-												}),
-											)
-										}
-									>
-										{m.role === "owner" ? "Make member" : "Make owner"}
-									</ConfirmButton>
-								)}{" "}
-								{isOwner && m.userId !== account.userId && m.email && (
-									<ConfirmButton
-										className="link"
-										title={`Remove ${m.email}?`}
-										text={`They lose access to ${workspace.name} right away. You can invite them again.`}
-										action="Remove"
-										onConfirm={() =>
-											void change(() => call(`${base}/members/${m.userId}`, "DELETE"))
-										}
-									>
-										Remove
-									</ConfirmButton>
+									<div className="row" style={{ justifyContent: "flex-end", gap: 16 }}>
+										<ConfirmButton
+											className="link"
+											title={
+												m.role === "owner"
+													? `Make ${m.email} a member?`
+													: `Make ${m.email} an owner?`
+											}
+											text={
+												m.role === "owner"
+													? "They can no longer invite or remove people, or delete projects."
+													: "They can invite and remove people, including you, and delete projects."
+											}
+											action={m.role === "owner" ? "Make member" : "Make owner"}
+											onConfirm={() =>
+												void change(() =>
+													call(`${base}/members/${m.userId}`, "PUT", {
+														role: m.role === "owner" ? "member" : "owner",
+													}),
+												)
+											}
+										>
+											{m.role === "owner" ? "Make member" : "Make owner"}
+										</ConfirmButton>
+
+										<ConfirmButton
+											className="link"
+											title={`Remove ${m.email}?`}
+											text={`They lose access to ${workspace.name} right away. You can invite them again.`}
+											action="Remove"
+											onConfirm={() =>
+												void change(() => call(`${base}/members/${m.userId}`, "DELETE"))
+											}
+										>
+											Remove
+										</ConfirmButton>
+									</div>
 								)}
 							</td>
 						</tr>
