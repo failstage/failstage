@@ -85,6 +85,10 @@ Your tests run once for each failure, plus once without an outage. By default it
 
 A sweep explores, so broken pages don't fail the build. Add a scenario for what must keep working. If your tests don't reach enough of the traffic at risk, the failure stays untested in the map, and the sweep says so.
 
+## Realistic missing data
+
+`partial` removes all values from a response. If the API is behind [Understub](https://understub.com) with `optionalHints: true`, it removes only the fields that the API really leaves out at times. Understub can also answer for your services in CI, so that a real staging outage can't change the result.
+
 ## When it fails
 
 - a page is worse than `pages` allows, or nobody visited it
