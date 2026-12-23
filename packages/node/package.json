@@ -17,6 +17,7 @@
 	"exports": {
 		".": {
 			"types": "./types.d.ts",
+			"edge-light": "./dist/edge.js",
 			"default": "./dist/index.js"
 		}
 	},
