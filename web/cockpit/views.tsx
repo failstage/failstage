@@ -272,59 +272,61 @@ export function SetupView({
 }) {
 	const snippet = `<script src="${location.origin}/sdk.js" data-key="${project.key}"></script>`;
 	return (
-		<div className="narrow stack">
-			<section className="panel">
-				<h2>Add one line to your page</h2>
-				<p>
-					Put it first in <code>&lt;head&gt;</code>, before your own scripts, so it sees every
-					request.
-				</p>
-				<pre>
-					<code>{snippet}</code>
-				</pre>
-				<div className="row">
-					<CopyButton text={snippet} className="primary">
-						Copy script tag
-					</CopyButton>
-					<span className="muted" role="status">
-						{online > 0
-							? `Connected: ${online} ${online === 1 ? "session" : "sessions"} online.`
-							: "Waiting for the first page to connect…"}
-					</span>
-				</div>
-				{project.key === "pk_demo" && (
+		<div className="setup">
+			<div className="stack">
+				<section className="panel">
+					<h2>Add one line to your page</h2>
 					<p>
-						This is the sample project.{" "}
-						<a href="/demo/" target="_blank" rel="noreferrer">
-							Open the demo shop
-						</a>{" "}
-						in another tab and click around.
+						Put it first in <code>&lt;head&gt;</code>, before your own scripts, so it sees every
+						request.
 					</p>
-				)}
-				<h3>If your site uses a Content Security Policy</h3>
-				<p className="muted">
-					Allow <code>{location.origin}</code> in <code>script-src</code>, and{" "}
-					<code>{location.origin.replace("http", "ws")}</code> in <code>connect-src</code>.
-				</p>
-				<h3>If your URLs contain readable names</h3>
-				<p className="muted">
-					Numbers and ids are grouped automatically. For slugs, add{" "}
-					<code>{'data-routes="/products/:slug, /blog/:slug"'}</code>.
-				</p>
-				<h3>If your server makes requests while it renders pages</h3>
-				<p className="muted">
-					Add <code>data-server</code> to the script tag, and install <code>@failstage/node</code>{" "}
-					on the server. Those requests can then fail too.
-				</p>
-			</section>
-			{children}
-			<ProjectForm
-				key={project.id}
-				project={project}
-				path={`/projects/${project.id}`}
-				canDelete={isOwner}
-				onSaved={onSaved}
-			/>
+					<pre>
+						<code>{snippet}</code>
+					</pre>
+					<div className="row">
+						<CopyButton text={snippet} className="primary">
+							Copy script tag
+						</CopyButton>
+						<span className="muted" role="status">
+							{online > 0
+								? `Connected: ${online} ${online === 1 ? "session" : "sessions"} online.`
+								: "Waiting for the first page to connect…"}
+						</span>
+					</div>
+					{project.key === "pk_demo" && (
+						<p>
+							This is the sample project.{" "}
+							<a href="/demo/" target="_blank" rel="noreferrer">
+								Open the demo shop
+							</a>{" "}
+							in another tab and click around.
+						</p>
+					)}
+					<h3>If your site uses a Content Security Policy</h3>
+					<p className="muted">
+						Allow <code>{location.origin}</code> in <code>script-src</code>, and{" "}
+						<code>{location.origin.replace("http", "ws")}</code> in <code>connect-src</code>.
+					</p>
+					<h3>If your URLs contain readable names</h3>
+					<p className="muted">
+						Numbers and ids are grouped automatically. For slugs, add{" "}
+						<code>{'data-routes="/products/:slug, /blog/:slug"'}</code>.
+					</p>
+					<h3>If your server makes requests while it renders pages</h3>
+					<p className="muted">
+						Add <code>data-server</code> to the script tag, and install <code>@failstage/node</code>{" "}
+						on the server. Those requests can then fail too.
+					</p>
+				</section>
+				<ProjectForm
+					key={project.id}
+					project={project}
+					path={`/projects/${project.id}`}
+					canDelete={isOwner}
+					onSaved={onSaved}
+				/>
+			</div>
+			<div className="stack">{children}</div>
 		</div>
 	);
 }
