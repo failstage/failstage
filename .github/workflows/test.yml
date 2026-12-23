@@ -26,6 +26,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The type check reads the built packages.
+      - run: npm run packages
       - run: npm run check
       - run: npm test -- --run
 
