@@ -103,7 +103,8 @@ h3 {
 	font-weight: 600;
 }
 button,
-input {
+input,
+textarea {
 	font: inherit;
 	color: inherit;
 }
@@ -183,7 +184,8 @@ button.link:hover {
 	outline: 2px solid var(--link);
 	outline-offset: 2px;
 }
-input:not([type="checkbox"]) {
+input:not([type="checkbox"]),
+textarea {
 	border: 1px solid var(--line-2);
 	background: var(--surface);
 	border-radius: 6px;
@@ -1169,4 +1171,42 @@ pre {
 		animation: none !important;
 		transition: none !important;
 	}
+}
+
+textarea {
+	resize: vertical;
+}
+.trend polyline {
+	fill: none;
+	stroke: var(--meter);
+	stroke-width: 2;
+}
+.trend circle {
+	fill: var(--meter);
+	stroke: var(--surface);
+	stroke-width: 1.5;
+}
+.trend .axis {
+	stroke: var(--line);
+}
+.finding {
+	border-top: 1px solid var(--line);
+	padding-top: 10px;
+}
+.finding ul {
+	margin: 6px 0 0;
+	padding-left: 20px;
+}
+.added {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	overflow-wrap: anywhere;
+}
+.suggestion {
+	flex-wrap: nowrap;
+	overflow-wrap: anywhere;
+}
+.added button {
+	flex: none;
 }

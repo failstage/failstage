@@ -1,20 +1,33 @@
 import { DurableObject } from "cloudflare:workers";
-import { findJourneys, percentile, predict, verify } from "../shared/analysis.ts";
+import {
+	findJourneys,
+	MIN_COVERAGE,
+	percentile,
+	predict,
+	suggest,
+	trafficShare,
+	verify,
+} from "../shared/analysis.ts";
 import type { Observation } from "../shared/analysis.ts";
-import { matchesTarget, targetKey } from "../shared/paths.ts";
+import { failuresKey, faultKey, matchesTarget, targetKey } from "../shared/paths.ts";
 import type {
 	ActiveFault,
+	Check,
 	CockpitMessage,
 	EndpointStats,
 	Experiment,
 	ExperimentResult,
+	Failure,
 	Journey,
 	LiveSession,
 	Overview,
 	PageSnapshot,
 	Prediction,
+	ProjectSettings,
+	RunContext,
 	SdkCommand,
 	SdkMessage,
+	ServiceStats,
 	Severity,
 	StartExperiment,
 	Target,
@@ -24,8 +37,11 @@ import { parseSdkMessage } from "./validate.ts";
 
 const DAY = 86_400_000;
 const KEEP = 30 * DAY;
-/** Time for the last events to arrive after an outage ends. */
-const SETTLING = 4000;
+/** Time after an outage ends to see whether open pages recover by themselves. */
+const SETTLING = 8000;
+/** Time for the last events to arrive when no page is left to watch. */
+const DRAINING = 1500;
+const MAX_BASELINES = 100;
 const MAX_SOCKETS = 1000;
 
 /** Survives hibernation, unlike fields of the class. */
@@ -47,14 +63,26 @@ interface ExperimentRow extends Row {
 	ended_at: number | null;
 	prediction: string;
 	result: string | null;
+	failures: string | null;
+	label: string | null;
+	context: string | null;
 }
 
 function toExperiment(row: ExperimentRow): Experiment {
 	return {
 		id: row.id,
 		name: row.name,
-		targets: JSON.parse(row.targets) as Array<Target>,
-		fault: JSON.parse(row.fault) as Experiment["fault"],
+		failures:
+			row.failures === null
+				? [
+						{
+							targets: JSON.parse(row.targets) as Array<Target>,
+							fault: JSON.parse(row.fault) as Failure["fault"],
+						},
+					]
+				: (JSON.parse(row.failures) as Array<Failure>),
+		label: row.label,
+		context: row.context === null ? null : (JSON.parse(row.context) as RunContext),
 		sessionIds: JSON.parse(row.session_ids) as Array<string>,
 		status: row.status as Experiment["status"],
 		startedAt: row.started_at,
@@ -64,6 +92,13 @@ function toExperiment(row: ExperimentRow): Experiment {
 		result: row.result === null ? null : (JSON.parse(row.result) as ExperimentResult),
 	};
 }
+
+const CHECK_LABEL: Record<Check["kind"], (value: string) => string> = {
+	text: (value) => `Shows “${value}”`,
+	absent: (value) => `Doesn't show “${value}”`,
+	element: (value) => `Shows ${value}`,
+	enabled: (value) => `${value} can be used`,
+};
 
 /** Live connections, history and experiments of one project. */
 export class ProjectRoom extends DurableObject<Env> {
@@ -107,7 +142,25 @@ export class ProjectRoom extends DurableObject<Env> {
 			CREATE TABLE IF NOT EXISTS usage (
 				day INTEGER PRIMARY KEY, events INTEGER NOT NULL, dropped INTEGER NOT NULL
 			);
+			CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+			CREATE TABLE IF NOT EXISTS checks (
+				exp TEXT NOT NULL, route TEXT NOT NULL, id TEXT NOT NULL, phase TEXT NOT NULL,
+				label TEXT NOT NULL, ok INTEGER NOT NULL, PRIMARY KEY (exp, route, id, phase)
+			);
+			CREATE TABLE IF NOT EXISTS silent (
+				exp TEXT NOT NULL, route TEXT NOT NULL, PRIMARY KEY (exp, route)
+			);
+			CREATE TABLE IF NOT EXISTS baselines (
+				route TEXT PRIMARY KEY, html TEXT NOT NULL, text INTEGER NOT NULL, nodes INTEGER NOT NULL,
+				width INTEGER NOT NULL, height INTEGER NOT NULL, t INTEGER NOT NULL
+			);
 		`);
+		const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(experiments)").toArray();
+		for (const name of ["failures", "label", "context"]) {
+			if (!columns.some((column) => column.name === name)) {
+				this.sql.exec(`ALTER TABLE experiments ADD COLUMN ${name} TEXT`);
+			}
+		}
 	}
 
 	// --- Connections --------------------------------------------------------
@@ -156,6 +209,11 @@ export class ProjectRoom extends DurableObject<Env> {
 				connectedAt: Date.now(),
 			};
 			ws.serializeAttachment({ ...attachment, session } satisfies Attachment);
+			const { checks } = this.settings();
+			if (checks.length > 0) {
+				this.sendTo(ws, { type: "checks", checks });
+			}
+			this.join(session);
 			this.sendFaults(ws, session.sessionId, false);
 			this.broadcast({ type: "sessions", sessions: this.sessions() });
 			return;
@@ -182,9 +240,48 @@ export class ProjectRoom extends DurableObject<Env> {
 		if (message.events.some((event) => event.exp !== null)) {
 			this.broadcast({ type: "experiments", running: this.running() });
 		}
+		await this.ensureAlarm();
+	}
+
+	/** Without one, nothing would delete old activity. */
+	private async ensureAlarm(): Promise<void> {
 		if ((await this.ctx.storage.getAlarm()) === null) {
 			await this.scheduleAlarm();
 		}
+	}
+
+	/** Adds a session to the running experiments that wait for its label. */
+	private join(session: LiveSession): void {
+		if (!session.label) {
+			return;
+		}
+		for (const e of this.experiments("status = 'running' AND label = ?", session.label)) {
+			if (!e.sessionIds.includes(session.sessionId)) {
+				this.sql.exec(
+					"UPDATE experiments SET session_ids = ? WHERE id = ?",
+					JSON.stringify([...e.sessionIds, session.sessionId]),
+					e.id,
+				);
+			}
+		}
+	}
+
+	/** Events from a customer's server, for a session in one of its browsers. */
+	async collect(
+		sessionId: string,
+		events: Array<TelemetryEvent>,
+		maxEvents: number | null,
+	): Promise<void> {
+		if (events.length === 0 || !this.withinDailyLimit(events.length, maxEvents)) {
+			return;
+		}
+		this.saveEvents(sessionId, events);
+		const code = sessionId.slice(0, 4).toUpperCase();
+		this.broadcast({ type: "feed", code, events });
+		if (events.some((event) => event.exp !== null)) {
+			this.broadcast({ type: "experiments", running: this.running() });
+		}
+		await this.ensureAlarm();
 	}
 
 	override webSocketClose(ws: WebSocket): void {
@@ -234,12 +331,13 @@ export class ProjectRoom extends DurableObject<Env> {
 		const now = Date.now();
 		const active: Array<ActiveFault> = this.experiments("status = 'running' AND ends_at > ?", now)
 			.filter((e) => e.sessionIds.includes(sessionId))
-			.map((e) => ({
-				experimentId: e.id,
-				targets: e.targets,
-				fault: e.fault,
-				remainingMs: e.endsAt - now,
-			}));
+			.flatMap((e) =>
+				e.failures.map((failure) => ({
+					...failure,
+					experimentId: e.id,
+					remainingMs: e.endsAt - now,
+				})),
+			);
 		this.sendTo(ws, { type: "faults", active, reload });
 	}
 
@@ -284,9 +382,39 @@ export class ProjectRoom extends DurableObject<Env> {
 		return allowed;
 	}
 
+	// --- Settings -----------------------------------------------------------
+
+	settings(): ProjectSettings {
+		const saved = Object.fromEntries(
+			this.sql
+				.exec<{ key: string; value: string }>("SELECT key, value FROM settings")
+				.toArray()
+				.map(({ key, value }) => [key, JSON.parse(value) as unknown]),
+		) as Partial<ProjectSettings>;
+		return { checks: [], traffic: null, owners: {}, repository: "", ...saved };
+	}
+
+	updateSettings(changes: Partial<ProjectSettings>): ProjectSettings {
+		for (const [key, value] of Object.entries(changes)) {
+			this.sql.exec("INSERT OR REPLACE INTO settings VALUES (?, ?)", key, JSON.stringify(value));
+		}
+		if (changes.checks) {
+			for (const { ws } of this.sdkSockets()) {
+				this.sendTo(ws, { type: "checks", checks: changes.checks });
+			}
+		}
+		return this.settings();
+	}
+
+	private weights(): Map<string, number> | null {
+		const { traffic } = this.settings();
+		return traffic && new Map(Object.entries(traffic));
+	}
+
 	// --- History ------------------------------------------------------------
 
 	private saveEvents(session: string, events: Array<TelemetryEvent>): void {
+		const checks = events.some((e) => e.k === "check") ? this.settings().checks : [];
 		for (const e of events) {
 			switch (e.k) {
 				case "visit":
@@ -334,6 +462,28 @@ export class ProjectRoom extends DurableObject<Env> {
 						e.exp,
 					);
 					break;
+				case "check": {
+					const check = checks.find((c) => c.id === e.check);
+					// One session where a check fails is enough to count.
+					if (check && e.exp !== null) {
+						this.sql.exec(
+							`INSERT INTO checks VALUES (?, ?, ?, ?, ?, ?)
+							ON CONFLICT DO UPDATE SET ok = MIN(ok, excluded.ok)`,
+							e.exp,
+							e.route,
+							check.id,
+							e.phase,
+							CHECK_LABEL[check.kind](check.value),
+							e.ok ? 1 : 0,
+						);
+					}
+					break;
+				}
+				case "silent":
+					if (e.exp !== null) {
+						this.sql.exec("INSERT OR IGNORE INTO silent VALUES (?, ?)", e.exp, e.route);
+					}
+					break;
 				case "vital":
 					this.sql.exec(
 						"INSERT INTO vitals VALUES (?, ?, ?, ?, ?)",
@@ -349,6 +499,23 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 
 	private saveSnapshot(exp: string, route: string, phase: string, s: PageSnapshot): void {
+		if (phase === "baseline") {
+			this.sql.exec(
+				"INSERT OR REPLACE INTO baselines VALUES (?, ?, ?, ?, ?, ?, ?)",
+				route,
+				s.html,
+				s.text,
+				s.nodes,
+				s.width,
+				s.height,
+				Date.now(),
+			);
+			this.sql.exec(
+				"DELETE FROM baselines WHERE route NOT IN (SELECT route FROM baselines ORDER BY t DESC LIMIT ?)",
+				MAX_BASELINES,
+			);
+			return;
+		}
 		// Pictures are accepted only for an experiment that really exists.
 		if (this.experiments("id = ? AND status != 'done'", exp).length === 0) {
 			return;
@@ -400,12 +567,12 @@ export class ProjectRoom extends DurableObject<Env> {
 		return findJourneys(paths);
 	}
 
-	/** The outcome of each route in earlier experiments on the same endpoints. */
-	private knownOutcomes(targets: Array<Target>): Map<string, Severity> {
+	/** The outcome of each route when the same endpoints failed in the same way. */
+	private knownOutcomes(failures: Array<Failure>): Map<string, Severity> {
 		const known = new Map<string, Severity>();
-		const wanted = targets.map(targetKey).sort().join();
+		const wanted = failuresKey(failures);
 		for (const e of this.experiments("status = 'done' ORDER BY started_at")) {
-			if (e.targets.map(targetKey).sort().join() !== wanted) {
+			if (failuresKey(e.failures) !== wanted) {
 				continue;
 			}
 			for (const { route, severity, faultedRequests } of e.result?.routes ?? []) {
@@ -417,7 +584,8 @@ export class ProjectRoom extends DurableObject<Env> {
 		return known;
 	}
 
-	predict(targets: Array<Target>): Prediction {
+	predict(failures: Array<Failure>): Prediction {
+		const targets = failures.flatMap((f) => f.targets);
 		const visitsByRoute = new Map<string, Set<string>>();
 		for (const row of this.sql.exec<{
 			route: string;
@@ -436,7 +604,8 @@ export class ProjectRoom extends DurableObject<Env> {
 		return predict({
 			visits: this.routeVisits(),
 			exposed: new Map([...visitsByRoute].map(([route, visits]) => [route, visits.size])),
-			known: this.knownOutcomes(targets),
+			known: this.knownOutcomes(failures),
+			weights: this.weights(),
 			journeys: this.journeys(),
 		});
 	}
@@ -444,6 +613,8 @@ export class ProjectRoom extends DurableObject<Env> {
 	overview(): Overview {
 		const visits = this.routeVisits();
 		const total = [...visits.values()].reduce((sum, n) => sum + n, 0);
+		const settings = this.settings();
+		const share = trafficShare(visits, this.weights());
 		const group = (query: string) => {
 			const groups = new Map<string, Array<number>>();
 			for (const { route, value } of this.sql.exec<{ route: string; value: number }>(query)) {
@@ -484,6 +655,7 @@ export class ProjectRoom extends DurableObject<Env> {
 				routes: [],
 				score: 0,
 				lastTest: null,
+				tests: [],
 			};
 			const routeVisits = visits.get(row.route) ?? 0;
 			const exposure = routeVisits === 0 ? 0 : Math.min(1, row.exposed / routeVisits);
@@ -491,7 +663,7 @@ export class ProjectRoom extends DurableObject<Env> {
 			stats.calls += row.calls;
 			// Holds a count until every route has been added.
 			stats.errorRate += row.failed;
-			stats.score += total === 0 ? 0 : (routeVisits / total) * exposure * 100;
+			stats.score += share(row.route) * exposure * 100;
 			endpoints.set(targetKey(target), stats);
 		}
 		const durations = new Map<string, Array<number>>();
@@ -506,12 +678,29 @@ export class ProjectRoom extends DurableObject<Env> {
 				durations.set(key, [row.ms]);
 			}
 		}
+		const tested = new Map<string, ServiceStats["history"]>();
 		for (const e of this.experiments("status = 'done' ORDER BY started_at")) {
-			const [only, ...others] = e.targets;
-			const stats = only && others.length === 0 ? endpoints.get(targetKey(only)) : undefined;
-			// An outage that nobody ran into says nothing about resilience.
-			if (stats && e.result && e.result.coverage > 0) {
-				stats.lastTest = { score: e.result.score, at: e.startedAt };
+			// An outage that few people ran into says little about resilience.
+			if (!e.result || e.result.coverage < MIN_COVERAGE || e.result.routes.length === 0) {
+				continue;
+			}
+			const targets = e.failures.flatMap((f) => f.targets);
+			const origins = new Set(targets.map((t) => t.origin));
+			for (const origin of origins.size === 1 ? origins : []) {
+				const list = tested.get(origin) ?? [];
+				list.push({ id: e.id, name: e.name, at: e.startedAt, score: e.result.score });
+				tested.set(origin, list);
+			}
+			const [failure] = e.failures;
+			const [target] = targets;
+			const stats = targets.length === 1 && target ? endpoints.get(targetKey(target)) : undefined;
+			if (stats && failure) {
+				const { fault } = failure;
+				stats.lastTest = { fault, score: e.result.score, at: e.startedAt };
+				stats.tests = [
+					...stats.tests.filter((t) => faultKey(t.fault) !== faultKey(fault)),
+					stats.lastTest,
+				];
 			}
 		}
 		for (const [key, stats] of endpoints) {
@@ -520,7 +709,19 @@ export class ProjectRoom extends DurableObject<Env> {
 			stats.p75 = percentile(durations.get(key) ?? [], 0.75) ?? 0;
 			stats.routes.sort((a, b) => b.exposure - a.exposure);
 		}
+		const list = [...endpoints.values()].sort((a, b) => b.score - a.score || b.calls - a.calls);
+		const origins = new Set([...list.map((e) => e.origin), ...tested.keys()]);
+		const seen = [...visits.keys()].reduce((sum, route) => sum + share(route), 0);
 		return {
+			settings,
+			unseenTraffic: settings.traffic ? Math.max(0, 1 - seen) : 0,
+			suggestions: suggest(list, Date.now()),
+			services: [...origins].map((origin) => ({
+				origin,
+				owner: settings.owners[origin] ?? "",
+				atRisk: Math.max(0, ...list.filter((e) => e.origin === origin).map((e) => e.score)),
+				history: (tested.get(origin) ?? []).slice(-50),
+			})),
 			visits: total,
 			since: this.sql
 				.exec<{ t: number | null }>("SELECT MIN(t) AS t FROM visits WHERE exp IS NULL")
@@ -529,13 +730,13 @@ export class ProjectRoom extends DurableObject<Env> {
 				.map(([route, n]) => ({
 					route,
 					visits: n,
-					traffic: n / total,
+					traffic: share(route),
 					settleP75: percentile(settle.get(route) ?? [], 0.75),
 					lcpP75: percentile(lcp.get(route) ?? [], 0.75),
 					cls: percentile(cls.get(route) ?? [], 0.75),
 				}))
 				.sort((a, b) => b.visits - a.visits),
-			endpoints: [...endpoints.values()].sort((a, b) => b.score - a.score || b.calls - a.calls),
+			endpoints: list,
 			transitions: this.sql
 				.exec<{ from: string; to: string; count: number }>(`
 					SELECT prev AS "from", route AS "to", COUNT(*) AS count FROM visits
@@ -570,10 +771,23 @@ export class ProjectRoom extends DurableObject<Env> {
 		}));
 	}
 
-	listExperiments(): Array<Experiment> {
-		return this.experiments("1 ORDER BY started_at DESC LIMIT 100").map((e) =>
-			e.status === "done" ? e : { ...e, result: this.evaluate(e) },
-		);
+	/** The latest experiments, optionally only a scenario's or a branch's. */
+	listExperiments(scenario: string | null = null, branch: string | null = null) {
+		return this.experiments(
+			`(?1 IS NULL OR context ->> 'scenario' = ?1) AND (?2 IS NULL OR context ->> 'branch' = ?2)
+			ORDER BY started_at DESC LIMIT 100`,
+			scenario,
+			branch,
+		).map((e) => this.withResult(e));
+	}
+
+	experiment(id: string): Experiment | null {
+		const [found] = this.experiments("id = ?", id);
+		return found ? this.withResult(found) : null;
+	}
+
+	private withResult(e: Experiment): Experiment {
+		return e.status === "done" ? e : { ...e, result: this.evaluate(e) };
 	}
 
 	snapshot(experimentId: string, route: string, phase: string): PageSnapshot | null {
@@ -605,6 +819,9 @@ export class ProjectRoom extends DurableObject<Env> {
 					textDuring: null,
 					settleMs: null,
 					baselineSettleMs: null,
+					textAfter: null,
+					silent: false,
+					checks: [],
 					hasBefore: false,
 					hasDuring: false,
 				};
@@ -645,15 +862,35 @@ export class ProjectRoom extends DurableObject<Env> {
 			route: string;
 			phase: string;
 			text: number;
-		}>("SELECT route, phase, text FROM snapshots WHERE exp = ?", e.id)) {
+		}>("SELECT route, phase, text FROM snapshots WHERE exp = ? ORDER BY phase DESC", e.id)) {
+			// A picture from before says nothing about pages that nobody opened.
+			if (phase !== "during" && !observations.has(route)) {
+				continue;
+			}
 			const o = at(route);
 			if (phase === "before") {
 				o.textBefore = text;
 				o.hasBefore = true;
+			} else if (phase === "after") {
+				o.textAfter = text;
 			} else {
 				o.textDuring = text;
 				o.hasDuring = true;
 			}
+		}
+		for (const { route, label, phase, ok } of this.sql.exec<{
+			route: string;
+			label: string;
+			phase: string;
+			ok: number;
+		}>("SELECT route, label, phase, ok FROM checks WHERE exp = ?", e.id)) {
+			at(route).checks.push({ label, ok: ok === 1, phase: phase === "after" ? "after" : "during" });
+		}
+		for (const { route } of this.sql.exec<{ route: string }>(
+			"SELECT route FROM silent WHERE exp = ?",
+			e.id,
+		)) {
+			at(route).silent = true;
 		}
 		for (const [route, o] of observations) {
 			o.settleMs = percentile(settled.get(route) ?? [], 0.5);
@@ -675,11 +912,13 @@ export class ProjectRoom extends DurableObject<Env> {
 		const connected = this.sdkSockets().filter(({ session }) =>
 			input.sessionIds.includes(session.sessionId),
 		);
-		if (connected.length === 0) {
+		if (connected.length === 0 && !input.label) {
 			return { error: "None of the chosen sessions are connected any more." };
 		}
-		const busy = this.experiments("status = 'running'").some((e) =>
-			e.sessionIds.some((id) => input.sessionIds.includes(id)),
+		const busy = this.experiments("status = 'running'").some(
+			(e) =>
+				(e.label !== null && e.label === input.label) ||
+				e.sessionIds.some((id) => input.sessionIds.includes(id)),
 		);
 		// Overlapping outages would make it unclear which one caused a result.
 		if (busy) {
@@ -688,16 +927,29 @@ export class ProjectRoom extends DurableObject<Env> {
 		const now = Date.now();
 		const id = crypto.randomUUID();
 		this.sql.exec(
-			"INSERT INTO experiments VALUES (?, ?, ?, ?, ?, 'running', ?, ?, NULL, ?, NULL)",
+			`INSERT INTO experiments (id, name, targets, fault, session_ids, status, started_at, ends_at,
+			prediction, failures, label, context) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
 			id,
 			input.name,
-			JSON.stringify(input.targets),
-			JSON.stringify(input.fault),
+			// Older versions read these two columns.
+			JSON.stringify(input.failures.flatMap((f) => f.targets)),
+			JSON.stringify(input.failures[0]?.fault),
 			JSON.stringify(input.sessionIds),
 			now,
 			now + input.durationSec * 1000,
-			JSON.stringify(this.predict(input.targets)),
+			JSON.stringify(this.predict(input.failures)),
+			JSON.stringify(input.failures),
+			input.label,
+			input.context && JSON.stringify(input.context),
 		);
+		if (input.label) {
+			// New tabs have no picture from before, so automated tests use the last baseline.
+			this.sql.exec(
+				`INSERT INTO snapshots
+				SELECT ?, route, 'before', html, text, nodes, width, height FROM baselines`,
+				id,
+			);
+		}
 		await this.scheduleAlarm();
 		for (const { ws, session } of connected) {
 			this.sendFaults(ws, session.sessionId, input.reload);
@@ -743,9 +995,17 @@ export class ProjectRoom extends DurableObject<Env> {
 
 	// --- Scheduled work -----------------------------------------------------
 
+	/** When the result of an experiment that has ended becomes final. */
+	private finalAt(e: Experiment): number {
+		const watched = this.sdkSockets().some(({ session }) =>
+			e.sessionIds.includes(session.sessionId),
+		);
+		return (e.endedAt ?? 0) + (watched ? SETTLING : DRAINING);
+	}
+
 	private async scheduleAlarm(): Promise<void> {
 		const times = this.experiments("status != 'done'").map((e) =>
-			e.status === "running" ? e.endsAt : (e.endedAt ?? 0) + SETTLING,
+			e.status === "running" ? e.endsAt : this.finalAt(e),
 		);
 		await this.ctx.storage.setAlarm(Math.min(Date.now() + DAY, ...times));
 	}
@@ -753,7 +1013,7 @@ export class ProjectRoom extends DurableObject<Env> {
 	override async alarm(): Promise<void> {
 		const now = Date.now();
 		this.end(this.experiments("status = 'running' AND ends_at <= ?", now));
-		const finished = this.experiments("status = 'settling' AND ended_at <= ?", now - SETTLING);
+		const finished = this.experiments("status = 'settling'").filter((e) => this.finalAt(e) <= now);
 		for (const e of finished) {
 			this.sql.exec(
 				"UPDATE experiments SET status = 'done', result = ? WHERE id = ?",
@@ -771,7 +1031,15 @@ export class ProjectRoom extends DurableObject<Env> {
 			"DELETE FROM snapshots WHERE exp IN (SELECT id FROM experiments WHERE started_at < ?)",
 			now - KEEP,
 		);
-		this.sql.exec("DELETE FROM experiments WHERE status = 'done' AND started_at < ?", now - KEEP);
+		this.sql.exec("DELETE FROM baselines WHERE t < ?", now - KEEP);
+		const keepResults = Math.max(1, Number(this.env.RESULT_DAYS) || 30) * DAY;
+		this.sql.exec(
+			"DELETE FROM experiments WHERE status = 'done' AND started_at < ?",
+			now - keepResults,
+		);
+		for (const table of ["checks", "silent"]) {
+			this.sql.exec(`DELETE FROM ${table} WHERE exp NOT IN (SELECT id FROM experiments)`);
+		}
 		this.sql.exec("DELETE FROM usage WHERE day < ?", Math.floor((now - KEEP) / DAY));
 		await this.scheduleAlarm();
 	}

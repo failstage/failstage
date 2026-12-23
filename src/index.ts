@@ -4,11 +4,14 @@ import { demoApi } from "./worker/demo-api.ts";
 import { canSendEmail, inviteEmail, sendEmail, signInEmail } from "./worker/email.ts";
 import {
 	InvalidInput,
+	parseCollected,
 	parseEmail,
+	parseFailures,
 	parseLimits,
 	parseProject,
+	parseSettings,
 	parseStart,
-	parseTargets,
+	parseTokenName,
 	parseWorkspaceName,
 } from "./worker/validate.ts";
 
@@ -67,6 +70,25 @@ async function connectSdk({ request, url, ctx }: Call): Promise<Response> {
 	const target = new URL(request.url);
 	target.search = `?role=sdk${limits.events === null ? "" : `&events=${limits.events}`}`;
 	return roomOf(ctx, project.id).fetch(new Request(target, request));
+}
+
+const MAX_COLLECTED = 500_000;
+
+/** A customer's server reports the requests it made for a session here. */
+async function collect({ request, url, ctx }: Call): Promise<Response> {
+	if (request.method !== "POST") {
+		return fail(405, "Expected a POST request.");
+	}
+	const found = await registryOf(ctx).connection(url.searchParams.get("key") ?? "");
+	if (!found?.project.origins.includes(request.headers.get("origin") ?? "")) {
+		return fail(403, "Unknown key or origin.");
+	}
+	if (Number(request.headers.get("content-length") ?? Infinity) > MAX_COLLECTED) {
+		return fail(413, "Send fewer events at once.");
+	}
+	const { sessionId, events } = parseCollected(await request.text(), Date.now());
+	await roomOf(ctx, found.project.id).collect(sessionId, events, found.limits.events);
+	return done();
 }
 
 /** Links carry their token after `#`, which browsers never send to a server. */
@@ -275,18 +297,58 @@ async function workspaceApi(
 	}
 }
 
+/** What only a person may do, and not a program with an access token. */
+async function projectAdminApi(
+	call: Call,
+	project: Project,
+	rest: Array<string>,
+): Promise<Response | null> {
+	const { request, ctx } = call;
+	const registry = registryOf(ctx);
+	const room = roomOf(ctx, project.id);
+	const [section = "", id = ""] = rest;
+	switch (`${request.method} ${section}${id ? "/:id" : ""}`) {
+		case "PUT ": {
+			const { name, origins } = parseProject(await request.json());
+			return Response.json(await registry.updateProject(project.id, name, origins));
+		}
+		case "DELETE ":
+			await registry.deleteProject(project.id);
+			await room.destroy();
+			return done();
+		case "GET tokens":
+			return Response.json(await registry.tokens(project.id));
+		case "POST tokens": {
+			const name = parseTokenName(await request.json());
+			const token = `fs_${newToken()}`;
+			const created = await registry.createToken(project.id, name, await hashToken(token));
+			return "error" in created
+				? fail(409, created.error)
+				: Response.json({ ...created, token }, { status: 201 });
+		}
+		case "DELETE tokens/:id":
+			await registry.deleteToken(project.id, id);
+			return done();
+		default:
+			return null;
+	}
+}
+
 async function projectApi(call: Call, project: Project, rest: Array<string>): Promise<Response> {
 	const { request, url, ctx } = call;
 	const room = roomOf(ctx, project.id);
+	const [section, id] = rest;
+	if (request.method === "GET" && section === "experiments" && id) {
+		const experiment = await room.experiment(id);
+		return experiment ? Response.json(experiment) : notFound();
+	}
 	switch (`${request.method} ${rest.join("/")}`) {
-		case "PUT ": {
-			const { name, origins } = parseProject(await request.json());
-			return Response.json(await registryOf(ctx).updateProject(project.id, name, origins));
-		}
-		case "DELETE ":
-			await registryOf(ctx).deleteProject(project.id);
-			await room.destroy();
-			return done();
+		case "GET ":
+			return Response.json(project);
+		case "GET settings":
+			return Response.json(await room.settings());
+		case "PUT settings":
+			return Response.json(await room.updateSettings(parseSettings(await request.json())));
 		case "GET live": {
 			const target = new URL(request.url);
 			target.search = "?role=cockpit";
@@ -295,11 +357,15 @@ async function projectApi(call: Call, project: Project, rest: Array<string>): Pr
 		case "GET overview":
 			return Response.json(await room.overview());
 		case "POST predict": {
-			const { targets } = await request.json<{ targets?: unknown }>();
-			return Response.json(await room.predict(parseTargets(targets)));
+			return Response.json(await room.predict(parseFailures(await request.json())));
 		}
 		case "GET experiments":
-			return Response.json(await room.listExperiments());
+			return Response.json(
+				await room.listExperiments(
+					url.searchParams.get("scenario"),
+					url.searchParams.get("branch"),
+				),
+			);
 		case "POST experiments": {
 			const started = await room.start(parseStart(await request.json()));
 			return Response.json(started, { status: "error" in started ? 409 : 201 });
@@ -344,14 +410,34 @@ async function signedInApi(call: Call, account: Account, route: string): Promise
 	}
 	if (section === "projects") {
 		const project = workspaces.flatMap((w) => w.projects).find((p) => p.id === id);
-		return project ? projectApi(call, project, rest) : notFound();
+		if (!project) {
+			return notFound();
+		}
+		return (await projectAdminApi(call, project, rest)) ?? projectApi(call, project, rest);
 	}
 	return notFound();
+}
+
+/** For programs, such as CI. A token reaches its own project only. */
+async function tokenApi(call: Call, token: string): Promise<Response> {
+	const project = await registryOf(call.ctx).projectOfToken(await hashToken(token));
+	if (!project) {
+		return fail(401, "That access token isn't valid.");
+	}
+	const [, section, id, ...rest] = call.url.pathname.slice("/api".length).split("/");
+	return section === "projects" && (id === "current" || id === project.id)
+		? projectApi(call, project, rest)
+		: notFound();
 }
 
 async function api(call: Call): Promise<Response> {
 	const { request, url, env, ctx } = call;
 	const route = `${request.method} ${url.pathname.slice("/api".length)}`;
+	// Browsers never add this header by themselves, so other sites can't misuse it.
+	const bearer = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
+	if (bearer) {
+		return tokenApi(call, bearer);
+	}
 	const changes = request.method !== "GET" || request.headers.has("upgrade");
 	if (changes && !isSameHost(request, url)) {
 		return fail(403, "Wrong origin.");
@@ -375,6 +461,9 @@ export default {
 		try {
 			if (url.pathname === "/connect") {
 				return upgradeRequired(request) ?? (await connectSdk(call));
+			}
+			if (url.pathname === "/collect") {
+				return await collect(call);
 			}
 			if (url.pathname.startsWith("/demo-api/")) {
 				return env.DEMO === "on"

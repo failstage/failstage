@@ -1,9 +1,15 @@
+import { normalizePath } from "../shared/paths.ts";
 import { FAULT_TYPES } from "../shared/protocol.ts";
 import type {
+	CheckKind,
+	Failure,
 	Fault,
 	Limits,
 	PageSnapshot,
+	ProjectSettings,
+	RunContext,
 	SdkMessage,
+	SnapshotPhase,
 	StartExperiment,
 	Target,
 	TelemetryEvent,
@@ -108,9 +114,36 @@ function event(value: unknown, now: number): TelemetryEvent {
 				name: f["name"] === "LCP" ? "LCP" : "CLS",
 				value: number(f["value"], 0, 3_600_000),
 			};
+		case "check":
+			return {
+				k: "check",
+				t,
+				route,
+				exp,
+				check: text(f["check"], 40),
+				phase: f["phase"] === "after" ? "after" : "during",
+				ok: f["ok"] === true,
+			};
+		case "silent":
+			return { k: "silent", t, route, exp };
 		default:
 			throw new InvalidInput("Unknown event.");
 	}
+}
+
+const PHASES: ReadonlyArray<SnapshotPhase> = ["before", "during", "after", "baseline"];
+
+function events(value: unknown, now: number): Array<TelemetryEvent> {
+	return list(value, 200).map((e) => event(e, now));
+}
+
+/** Requests that a customer's server made while it rendered pages. */
+export function parseCollected(
+	raw: string,
+	now: number,
+): { sessionId: string; events: Array<TelemetryEvent> } {
+	const f = fields(JSON.parse(raw));
+	return { sessionId: text(f["sessionId"], 40), events: events(f["events"], now) };
 }
 
 export function parseSdkMessage(raw: string, now: number): SdkMessage {
@@ -128,14 +161,14 @@ export function parseSdkMessage(raw: string, now: number): SdkMessage {
 			return {
 				type: "events",
 				route: text(f["route"]),
-				events: list(f["events"], 200).map((e) => event(e, now)),
+				events: events(f["events"], now),
 			};
 		case "snapshot":
 			return {
 				type: "snapshot",
 				experimentId: text(f["experimentId"], 40),
 				route: text(f["route"]),
-				phase: f["phase"] === "before" ? "before" : "during",
+				phase: PHASES.find((p) => p === f["phase"]) ?? "during",
 				snapshot: snapshot(f["snapshot"]),
 			};
 		default:
@@ -165,17 +198,120 @@ export function parseTargets(value: unknown): Array<Target> {
 	return targets;
 }
 
+/** Accepts `failures`, or `targets` with one `fault` that they share. */
+export function parseFailures(value: unknown): Array<Failure> {
+	const f = fields(value);
+	if (f["failures"] === undefined) {
+		return [
+			{
+				targets: parseTargets(f["targets"]),
+				fault: fault(f["fault"] ?? { type: "down", status: 503, latencyMs: 0, probability: 1 }),
+			},
+		];
+	}
+	const failures = list(f["failures"], 20).map((entry) => {
+		const failure = fields(entry);
+		return { targets: parseTargets(failure["targets"]), fault: fault(failure["fault"]) };
+	});
+	if (failures.length === 0) {
+		throw new InvalidInput("Choose at least one endpoint.");
+	}
+	return failures;
+}
+
+function runContext(value: unknown): RunContext | null {
+	if (value === undefined || value === null) {
+		return null;
+	}
+	const f = fields(value);
+	return {
+		scenario: text(f["scenario"], 120),
+		branch: text(f["branch"], 120),
+		commit: text(f["commit"], 64),
+	};
+}
+
+const CHECK_KINDS: ReadonlyArray<CheckKind> = ["text", "element", "enabled", "absent"];
+
+function required(value: unknown, max: number, message: string): string {
+	const entered = text(value, max).trim();
+	if (!entered) {
+		throw new InvalidInput(message);
+	}
+	return entered;
+}
+
+/** Only the given settings are changed. */
+export function parseSettings(value: unknown): Partial<ProjectSettings> {
+	const f = fields(value);
+	const settings: Partial<ProjectSettings> = {};
+	if (f["checks"] !== undefined) {
+		settings.checks = list(f["checks"], 100).map((entry) => {
+			const c = fields(entry);
+			const kind = CHECK_KINDS.find((k) => k === c["kind"]);
+			if (!kind) {
+				throw new InvalidInput("Unknown kind of check.");
+			}
+			return {
+				id: text(c["id"] ?? crypto.randomUUID(), 40),
+				route: required(c["route"], 300, "Choose a page for the check."),
+				kind,
+				value: required(c["value"], 200, "Enter what the check looks for."),
+			};
+		});
+	}
+	if (f["traffic"] === null) {
+		settings.traffic = null;
+	} else if (f["traffic"] !== undefined) {
+		const traffic = new Map<string, number>();
+		for (const [path, visits] of Object.entries(fields(f["traffic"])).slice(0, 2000)) {
+			// Hash routes are already patterns. Other paths may contain ids.
+			const route = path.includes("#") ? text(path) : normalizePath(text(path));
+			traffic.set(route, (traffic.get(route) ?? 0) + number(visits, 0, 1e12));
+		}
+		if (![...traffic.values()].some((visits) => visits > 0)) {
+			throw new InvalidInput("Add at least one page with visits.");
+		}
+		settings.traffic = Object.fromEntries(traffic);
+	}
+	if (f["owners"] !== undefined) {
+		settings.owners = {};
+		for (const [origin, name] of Object.entries(fields(f["owners"])).slice(0, 200)) {
+			const owner = text(name, 80).trim();
+			if (owner) {
+				settings.owners[text(origin)] = owner;
+			}
+		}
+	}
+	if (f["repository"] !== undefined) {
+		const repository = text(f["repository"], 200)
+			.trim()
+			.replace(/(?:\.git)?\/*$/, "");
+		if (repository && !/^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(repository)) {
+			throw new InvalidInput("Enter the repository in full, such as https://github.com/acme/shop.");
+		}
+		settings.repository = repository;
+	}
+	return settings;
+}
+
+export function parseTokenName(value: unknown): string {
+	return required(fields(value)["name"], 60, "Give the token a name.");
+}
+
 export function parseStart(value: unknown): StartExperiment {
 	const f = fields(value);
-	const sessionIds = list(f["sessionIds"], 200).map((id) => text(id, 40));
-	if (sessionIds.length === 0) {
+	const sessionIds = list(f["sessionIds"] ?? [], 200).map((id) => text(id, 40));
+	const label = f["label"] === undefined || f["label"] === null ? null : text(f["label"], 60);
+	if (sessionIds.length === 0 && !label) {
 		throw new InvalidInput("Choose at least one session.");
 	}
 	return {
 		name: text(f["name"], 120).trim() || "Untitled outage",
-		targets: parseTargets(f["targets"]),
-		fault: fault(f["fault"]),
+		failures: parseFailures(f),
 		sessionIds,
+		label,
+		context: runContext(f["context"]),
 		durationSec: Math.round(number(f["durationSec"], 5, 1800)),
 		reload: f["reload"] === true,
 	};

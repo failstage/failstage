@@ -39,6 +39,10 @@ To have invitations and sign-in links emailed, [set up the domain for Cloudflare
 
 Set `FAILSTAGE_TERMS_URL` and `FAILSTAGE_PRIVACY_URL` in the same way to link your own terms and privacy policy where people sign in.
 
+### Keep results for longer
+
+Outage results are deleted after 30 days, like everything else that is recorded. Set `FAILSTAGE_RESULT_DAYS=365` when you deploy, or pass it to Docker with `--build-arg`, to follow how services improve over a longer time. Recorded activity and pictures are still deleted after 30 days.
+
 ## Invite people
 
 Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**.
@@ -51,10 +55,26 @@ A new workspace can have 3 projects, 5 people, 200 browser sessions online at on
 
 1. **Learn.** The script records page visits, request timings and errors.
 2. **Predict.** Choose endpoints. The cockpit shows the affected pages and journeys, with a worst-case blast radius: the share of page visits, out of 100, that could break.
-3. **Break.** Choose sessions and a failure: unreachable, HTTP error, slow, never responding, empty, broken JSON or incomplete data.
+3. **Break.** Choose sessions and a failure: unreachable, HTTP error, slow, never responding, empty, broken JSON, GraphQL error or incomplete data. Different services can fail in different ways at once.
 4. **Verify.** Results arrive live: which pages broke, degraded or coped, what the prediction missed, and pictures from before and during.
 
-A page counts as **broken** if it throws a new error or loses half of its text. It counts as **degraded** if it loses 15% of its text, takes more than twice as long (and over a second longer) to be ready, or repeats a request three times.
+A page counts as **broken** if it throws a new error or loses half of its text. It counts as **degraded** if it loses 15% of its text, takes more than twice as long (and over a second longer) to be ready, repeats a request three times, doesn't react to a failed action, or doesn't recover within 5 seconds after the outage.
+
+Predictions use earlier results only if the same endpoints failed in the same way. A page that copes with an error may still not cope with a request that never ends.
+
+### Say what matters
+
+Under **Checks**, list what must hold on a page during an outage, such as “Pay now can be used” or “doesn't show Loading…”. A failed check makes the page broken. If all checks hold, it is degraded at worst, and lost text no longer counts.
+
+Under **Setup**, paste page views from your production analytics, so that scores reflect what customers do instead of what happens on staging.
+
+### Test every change
+
+[`@failstage/playwright`](packages/playwright) runs your Playwright tests during the outages you describe in a file, fails the build when a page gets worse, and comments on the pull request. It needs an access token, which you create under **Setup**.
+
+### Requests that your server makes
+
+[`@failstage/node`](packages/node) extends outages to `fetch` calls that a Node.js server makes while it renders pages, for example in Next.js.
 
 ### Outages end by themselves
 
@@ -62,18 +82,19 @@ Every outage has a time limit that the browser enforces. It also ends if the bro
 
 ### What is recorded
 
-| Recorded                                                         | Never sent                                                   |
-| ---------------------------------------------------------------- | ------------------------------------------------------------ |
-| Page and endpoint paths, with ids replaced by `:id`              | Query strings, request and response bodies, headers, cookies |
-| Status codes, timings, LCP and CLS                               | IP addresses                                                 |
-| Error names and messages, without quoted values and numbers      | What people type                                             |
-| During outages, page pictures with all letters and digits masked | Images, links, and the original text                         |
+| Recorded                                                                                       | Never sent                                                   |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Page and endpoint paths, with ids replaced by `:id`                                            | Query strings, request and response bodies, headers, cookies |
+| Names of GraphQL operations, status codes, timings, LCP and CLS                                | IP addresses                                                 |
+| Error names and messages, without quoted values and numbers                                    | What people type                                             |
+| During outages, page pictures with all letters and digits masked, and whether your checks held | Images, links, and the original text                         |
 
-Readable names in URLs can't be told apart from fixed ones. Group them with `data-routes="/products/:slug, /blog/:slug"`. History, outage results and pictures are deleted after 30 days.
+Readable names in URLs can't be told apart from fixed ones. Group them with `data-routes="/products/:slug, /blog/:slug"`. History, outage results and pictures are deleted after 30 days, unless you keep results for longer. Automated tests also record a picture of each page without an outage, masked in the same way.
 
 ### Limits
 
-- Only `fetch` and `XMLHttpRequest` are intercepted. Requests made by your server, WebSockets, `EventSource`, `sendBeacon`, service workers and static files are not.
+- `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource` are intercepted. `sendBeacon`, service workers and static files are not.
+- WebSockets and event streams can be unreachable, slow to connect or never connect. Their messages aren't changed. An event stream that is already open when an outage starts stays open.
 - The project key is public, as in any browser analytics tool. It can add data, but it can't start outages or read anything.
 - The administrator doesn't see customers' projects in the cockpit, but whoever runs the server can read its database.
 
@@ -93,10 +114,10 @@ Open the cockpit, then the demo shop at `/demo/`. The shop handles some failures
 | `npm test -- --run` | Unit and Worker tests                                                                                    |
 | `npm run e2e`       | Browser tests against the self-hosted build (first run `npx playwright install chromium-headless-shell`) |
 
-`web/sdk` is the script, `web/cockpit` the interface, `src/worker` the server, and `src/shared` the protocol and scoring. `site` is the public page at failstage.com (`npm run deploy:site`).
+`npm run packages` builds the npm packages in `packages`. `web/sdk` is the script, `web/cockpit` the interface, `src/worker` the server, and `src/shared` the protocol and scoring. `site` is the public page at failstage.com (`npm run deploy:site`).
 
 ## License
 
 The server and cockpit are under the [GNU Affero General Public License v3.0](LICENSE). If you change them and let others use them over a network, you must offer those people your changed source code. The app links to its source: point `SOURCE_URL` in `web/cockpit/sign-in.tsx` at yours.
 
-The script you add to your own pages is under the [MIT License](web/sdk/LICENSE), so AGPL doesn't reach your app. That covers `web/sdk`, `src/shared/protocol.ts` and `src/shared/paths.ts`, which are the only files built into `sdk.js`.
+The script you add to your own pages is under the [MIT License](web/sdk/LICENSE), so AGPL doesn't reach your app. That covers `web/sdk`, `packages`, and the files in `src/shared` that are marked MIT, which are the only ones built into `sdk.js` and the npm packages.

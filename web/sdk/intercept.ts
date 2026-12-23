@@ -11,7 +11,7 @@ export interface RequestRecord {
 export interface Hooks {
 	faults: FaultStore;
 	/** Returns null for URLs that aren't tracked, such as `blob:`. */
-	describe(url: string, method: string): Target | null;
+	describe(url: string, method: string, body: string | null): Target | null;
 	begin(target: Target, chosen: ChosenFault | null): RequestRecord;
 }
 
@@ -89,6 +89,27 @@ export function patchFetch(hooks: Hooks): void {
 	}
 
 	window.fetch = function failstageFetch(input: RequestInfo | URL, init?: RequestInit) {
+		// The body of a Request can only be read later, so wait for it only if it matters.
+		if (
+			input instanceof Request &&
+			init?.body === undefined &&
+			input.method === "POST" &&
+			!input.bodyUsed &&
+			/graphql|\/gql\b/i.test(input.url)
+		) {
+			return input
+				.clone()
+				.text()
+				.then((body) => run(input, init, body));
+		}
+		return run(input, init, typeof init?.body === "string" ? init.body : null);
+	};
+
+	function run(
+		input: RequestInfo | URL,
+		init: RequestInit | undefined,
+		body: string | null,
+	): Promise<Response> {
 		const call = () => original.call(window, input, init);
 		let target: Target | null = null;
 		let url = "";
@@ -97,7 +118,7 @@ export function patchFetch(hooks: Hooks): void {
 			const request = input instanceof Request ? input : null;
 			url = new URL(request?.url ?? String(input), document.baseURI).href;
 			signal = init?.signal ?? request?.signal ?? undefined;
-			target = hooks.describe(url, init?.method ?? request?.method ?? "GET");
+			target = hooks.describe(url, init?.method ?? request?.method ?? "GET", body);
 		} catch {
 			// Let the real fetch report the invalid input.
 		}
@@ -112,7 +133,7 @@ export function patchFetch(hooks: Hooks): void {
 			() => record.done(0, signal?.aborted ?? false),
 		);
 		return result;
-	};
+	}
 }
 
 interface XhrState {
@@ -226,7 +247,7 @@ export function patchXhr(hooks: Hooks): void {
 		try {
 			if (state) {
 				url = new URL(state.url, document.baseURI).href;
-				target = hooks.describe(url, state.method);
+				target = hooks.describe(url, state.method, typeof body === "string" ? body : null);
 			}
 		} catch {
 			// Let the real send report the problem.

@@ -1,5 +1,8 @@
+import { faultKey } from "./paths.ts";
 import type {
+	EndpointStats,
 	ExperimentResult,
+	Fault,
 	Journey,
 	JourneyPrediction,
 	JourneyResult,
@@ -7,6 +10,7 @@ import type {
 	RoutePrediction,
 	RouteResult,
 	Severity,
+	Suggestion,
 } from "./protocol.ts";
 
 /** A route counts as predicted to be hit from this exposure upward. */
@@ -75,6 +79,66 @@ export function findJourneys(paths: Array<Array<string>>, limit = 6): Array<Jour
 	return chosen;
 }
 
+/** Each route's share of all page visits, 0 to 1. */
+export function trafficShare(
+	visits: Map<string, number>,
+	weights: Map<string, number> | null,
+): (route: string) => number {
+	const source = weights ?? visits;
+	const total = [...source.values()].reduce((sum, n) => sum + n, 0);
+	return (route) => (total === 0 ? 0 : (source.get(route) ?? 0) / total);
+}
+
+/** Results that tested less of the traffic at risk say too little to rely on. */
+export const MIN_COVERAGE = 0.8;
+
+const FAULT = { status: 503, latencyMs: 5000, probability: 1 };
+/** The failures that real services have most often. */
+const COMMON: ReadonlyArray<Fault> = [
+	{ ...FAULT, type: "down" },
+	{ ...FAULT, type: "hang" },
+	{ ...FAULT, type: "http" },
+	{ ...FAULT, type: "latency" },
+];
+const STALE = 30 * 86_400_000;
+
+/** What to test next: one failure per endpoint, the most valuable first. */
+export function suggest(endpoints: Array<EndpointStats>, now: number, limit = 5) {
+	const found: Array<Suggestion & { priority: number }> = [];
+	for (const { method, origin, path, score, tests } of endpoints) {
+		if (score === 0) {
+			continue;
+		}
+		const target = { method, origin, path };
+		const worst = tests.toSorted((a, b) => b.score - a.score)[0];
+		if (worst && worst.score > 0) {
+			found.push({
+				target,
+				fault: worst.fault,
+				reason: "broken",
+				score: worst.score,
+				priority: worst.score,
+			});
+			continue;
+		}
+		const done = new Set(tests.map((t) => faultKey(t.fault)));
+		const missing = COMMON.find((fault) => !done.has(faultKey(fault)));
+		if (missing) {
+			const priority = score * (1 - tests.length / (COMMON.length + 1));
+			found.push({ target, fault: missing, reason: "untested", score, priority });
+			continue;
+		}
+		const oldest = tests.toSorted((a, b) => a.at - b.at)[0];
+		if (oldest && now - oldest.at > STALE) {
+			found.push({ target, fault: oldest.fault, reason: "stale", score, priority: score / 4 });
+		}
+	}
+	return found
+		.sort((a, b) => b.priority - a.priority)
+		.slice(0, limit)
+		.map(({ priority: _, ...suggestion }): Suggestion => suggestion);
+}
+
 export function predict(input: {
 	/** Visits per route, outside experiments. */
 	visits: Map<string, number>;
@@ -82,12 +146,15 @@ export function predict(input: {
 	exposed: Map<string, number>;
 	known: Map<string, Severity>;
 	journeys: Array<Journey>;
+	/** Production visits per route, which replace the recorded share of traffic. */
+	weights?: Map<string, number> | null;
 }): Prediction {
 	const total = [...input.visits.values()].reduce((sum, n) => sum + n, 0);
+	const share = trafficShare(input.visits, input.weights ?? null);
 	const routes: Array<RoutePrediction> = [...input.visits]
 		.map(([route, visits]) => ({
 			route,
-			traffic: visits / total,
+			traffic: share(route),
 			exposure: Math.min(1, (input.exposed.get(route) ?? 0) / visits),
 			known: input.known.get(route) ?? null,
 		}))
@@ -115,9 +182,30 @@ export interface Observation {
 	textDuring: number | null;
 	settleMs: number | null;
 	baselineSettleMs: number | null;
+	textAfter: number | null;
+	silent: boolean;
+	checks: Array<{ label: string; ok: boolean; phase: "during" | "after" }>;
 }
 
-export function classify(o: Observation): { severity: Severity; contentLoss: number | null } {
+/** Null if nobody stayed on the page until after the outage. */
+function hasRecovered(o: Observation): boolean | null {
+	const after = o.checks.filter((c) => c.phase === "after");
+	if (after.some((c) => !c.ok)) {
+		return false;
+	}
+	if (o.textBefore !== null && o.textBefore > 0 && o.textAfter !== null) {
+		return o.textAfter / o.textBefore > 0.85;
+	}
+	return after.length > 0 ? true : null;
+}
+
+export function classify(o: Observation): {
+	severity: Severity;
+	contentLoss: number | null;
+	recovered: boolean | null;
+} {
+	const during = o.checks.filter((c) => c.phase === "during");
+	const recovered = o.faultedRequests > 0 ? hasRecovered(o) : null;
 	const contentLoss =
 		o.textBefore !== null && o.textDuring !== null && o.textBefore > 0
 			? Math.max(0, 1 - o.textDuring / o.textBefore)
@@ -125,10 +213,16 @@ export function classify(o: Observation): { severity: Severity; contentLoss: num
 	let severity: Severity;
 	if (o.faultedRequests === 0) {
 		severity = o.visited ? "unaffected" : "untested";
-	} else if (o.errors.length > 0 || (contentLoss ?? 0) >= 0.5) {
+	} else if (during.some((c) => !c.ok)) {
+		severity = "broken";
+	} else if (during.length === 0 && (o.errors.length > 0 || (contentLoss ?? 0) >= 0.5)) {
 		severity = "broken";
 	} else if (
-		(contentLoss ?? 0) >= 0.15 ||
+		// The team's own checks say what matters, so lost text no longer does.
+		(during.length === 0 && (contentLoss ?? 0) >= 0.15) ||
+		o.errors.length > 0 ||
+		o.silent ||
+		recovered === false ||
 		o.retries >= 3 ||
 		(o.settleMs !== null &&
 			o.settleMs > (o.baselineSettleMs ?? 0) * 2 &&
@@ -138,7 +232,7 @@ export function classify(o: Observation): { severity: Severity; contentLoss: num
 	} else {
 		severity = "resilient";
 	}
-	return { severity, contentLoss };
+	return { severity, contentLoss, recovered };
 }
 
 /** Compares what happened with what was predicted. */
@@ -154,9 +248,9 @@ export function verify(
 	const routes: Array<RouteResult> = [...names].map((route) => {
 		const o = observations.get(route);
 		const predicted = (predictions.get(route)?.exposure ?? 0) >= EXPOSURE_THRESHOLD;
-		const { severity, contentLoss } = o
+		const { severity, contentLoss, recovered } = o
 			? classify(o)
-			: { severity: "untested" as const, contentLoss: null };
+			: { severity: "untested" as const, contentLoss: null, recovered: null };
 		const hit = (o?.faultedRequests ?? 0) > 0;
 		let verdict: RouteResult["verdict"];
 		if (severity === "untested") {
@@ -175,6 +269,12 @@ export function verify(
 			retries: o?.retries ?? 0,
 			errors: o?.errors ?? [],
 			contentLoss,
+			recovered,
+			silent: o?.silent ?? false,
+			checks: (o?.checks ?? []).map(({ label, ok, phase }) => ({
+				label: phase === "after" ? `${label}, after the outage` : label,
+				ok,
+			})),
 			settleMs: o?.settleMs ?? null,
 			baselineSettleMs: o?.baselineSettleMs ?? null,
 			hasBefore: o?.hasBefore ?? false,

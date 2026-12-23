@@ -1,6 +1,13 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
-import type { Experiment, Project, SdkCommand, TelemetryEvent } from "../src/shared/protocol.ts";
+import type {
+	Experiment,
+	Overview,
+	Prediction,
+	Project,
+	SdkCommand,
+	TelemetryEvent,
+} from "../src/shared/protocol.ts";
 
 const BASE = "https://cockpit.test";
 const SITE = "https://staging.test";
@@ -199,5 +206,168 @@ describe("outages", () => {
 			reload: false,
 		});
 		expect(response.status).toBe(409);
+	});
+});
+
+describe("automation", () => {
+	const target = { method: "GET", origin: "https://api.test", path: "/picks" };
+	const down = { type: "down", status: 503, latencyMs: 0, probability: 1 };
+	const hello = { type: "hello", route: "/", browser: "Test" };
+
+	async function setUp(name: string) {
+		const project = await (
+			await request(PROJECTS, "POST", { name, origins: [SITE] })
+		).json<Project>();
+		const api = `/api/projects/${project.id}`;
+		const { token } = await (
+			await request(`${api}/tokens`, "POST", { name: "CI" })
+		).json<{ token: string }>();
+		const withToken = (path: string, method = "GET", body?: unknown) =>
+			request(`/api/projects/${path}`, method, body, {
+				cookie: "",
+				origin: "",
+				authorization: `Bearer ${token}`,
+			});
+		return { project, api, token, withToken };
+	}
+
+	it("gives a token its own project and nothing else", async () => {
+		const mine = await setUp("Mine");
+		const other = await setUp("Other");
+		expect(await (await mine.withToken("current")).json()).toMatchObject({ id: mine.project.id });
+		expect((await mine.withToken(other.project.id)).status).toBe(404);
+		expect((await mine.withToken("current", "DELETE")).status).toBe(404);
+		expect((await mine.withToken("current/tokens")).status).toBe(404);
+		expect((await mine.withToken("current/tokens", "POST", { name: "x" })).status).toBe(404);
+		const me = await request("/api/me", "GET", undefined, {
+			authorization: `Bearer ${mine.token}`,
+		});
+		expect(me.status).toBe(404);
+		const [saved] = await (await request(`${mine.api}/tokens`)).json<Array<{ id: string }>>();
+		expect(JSON.stringify(saved)).not.toContain(mine.token);
+		await request(`${mine.api}/tokens/${saved.id}`, "DELETE");
+		expect((await mine.withToken("current")).status).toBe(401);
+	});
+
+	it("lets sessions join by label, with their checks, and remembers each failure apart", async () => {
+		const { project, api, withToken } = await setUp("Labels");
+		const check = { id: "c1", route: "/", kind: "text", value: "Try again" };
+		expect((await request(`${api}/settings`, "PUT", { checks: [check] })).status).toBe(200);
+
+		const learner = (await connect(project.key)).socket!;
+		const nextLearner = inbox(learner);
+		learner.send(JSON.stringify({ ...hello, sessionId: "learner", label: "" }));
+		expect(await nextLearner()).toEqual({ type: "checks", checks: [check] });
+		const visit = { k: "visit", t: Date.now(), visit: "v1", route: "/", prev: null, exp: null };
+		const call = {
+			k: "request",
+			t: Date.now(),
+			visit: "v1",
+			route: "/",
+			...target,
+			status: 200,
+			ms: 5,
+			trigger: "load",
+			faulted: false,
+			exp: null,
+		};
+		learner.send(JSON.stringify({ type: "events", route: "/", events: [visit, call] }));
+		await expect
+			.poll(async () => (await (await withToken("current/overview")).json<Overview>()).visits)
+			.toBe(1);
+
+		const started = await withToken("current/experiments", "POST", {
+			name: "Picks down",
+			failures: [{ targets: [target], fault: down }],
+			label: "ci-1",
+			durationSec: 60,
+			context: { scenario: "Picks", branch: "main", commit: "abc" },
+		});
+		expect(started.status).toBe(201);
+		const { id } = await started.json<Experiment>();
+		const { socket } = await connect(project.key);
+		const next = inbox(socket!);
+		socket!.send(JSON.stringify({ ...hello, sessionId: "tester", label: "ci-1" }));
+		await next();
+		expect(await next()).toMatchObject({ type: "faults", active: [{ experimentId: id }] });
+		const during = { t: Date.now(), route: "/", exp: id };
+		socket!.send(
+			JSON.stringify({
+				type: "events",
+				route: "/",
+				events: [
+					{ ...visit, ...during, visit: "v2" },
+					{ ...call, ...during, visit: "v2", status: 0, faulted: true },
+					{ k: "check", ...during, check: "c1", phase: "during", ok: false },
+				],
+			}),
+		);
+		await expect
+			.poll(async () => {
+				const e = await (await withToken(`current/experiments/${id}`)).json<Experiment>();
+				return e.result?.routes[0];
+			})
+			.toMatchObject({ severity: "broken", checks: [{ label: "Shows “Try again”", ok: false }] });
+		socket!.close();
+		learner.close();
+		await withToken("current/stop", "POST", { id });
+		await expect
+			.poll(
+				async () =>
+					(await (await withToken(`current/experiments/${id}`)).json<Experiment>()).status,
+				{ timeout: 12_000 },
+			)
+			.toBe("done");
+
+		const known = async (type: string) => {
+			const failures = [{ targets: [target], fault: { ...down, type } }];
+			const response = await withToken("current/predict", "POST", { failures });
+			return (await response.json<Prediction>()).routes[0]?.known;
+		};
+		expect(await known("down")).toBe("broken");
+		// Nobody has seen what happens when the same endpoint hangs.
+		expect(await known("hang")).toBeNull();
+		const list = async (query: string) =>
+			(await (await withToken(`current/experiments?${query}`)).json<Array<Experiment>>()).length;
+		expect(await list("scenario=Picks&branch=main")).toBe(1);
+		expect(await list("scenario=Picks&branch=other")).toBe(0);
+	}, 20_000);
+
+	it("weighs pages by production traffic", async () => {
+		const { api, withToken } = await setUp("Traffic");
+		const traffic = { "/orders/1": 30, "/orders/2": 20, "/": 50 };
+		await request(`${api}/settings`, "PUT", { traffic });
+		const overview = await (await withToken("current/overview")).json<Overview>();
+		expect(overview.settings.traffic).toEqual({ "/orders/:id": 50, "/": 50 });
+		expect(overview.unseenTraffic).toBe(1);
+		const bad = { repository: "javascript:alert(1)" };
+		expect((await request(`${api}/settings`, "PUT", bad)).status).toBe(400);
+	});
+
+	it("collects a server's requests only for allowed origins", async () => {
+		const { project, withToken } = await setUp("Server");
+		const event = {
+			k: "request",
+			t: Date.now(),
+			visit: "s1",
+			route: "/",
+			...target,
+			status: 200,
+			ms: 5,
+			trigger: "load",
+			faulted: false,
+			exp: null,
+		};
+		const body = JSON.stringify({ sessionId: "s", events: [event] });
+		const send = (origin: string) =>
+			exports.default.fetch(`${BASE}/collect?key=${project.key}`, {
+				method: "POST",
+				headers: { origin, "content-length": String(body.length) },
+				body,
+			});
+		expect((await send("https://production.test")).status).toBe(403);
+		expect((await send(SITE)).status).toBe(200);
+		const overview = await (await withToken("current/overview")).json<Overview>();
+		expect(overview.endpoints[0]).toMatchObject({ path: "/picks", calls: 1 });
 	});
 });

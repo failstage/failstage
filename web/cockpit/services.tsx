@@ -1,0 +1,150 @@
+import { useState } from "react";
+import type { Overview, ServiceStats } from "../../src/shared/protocol.ts";
+import { call, errorText } from "./api.ts";
+import { Empty, Loading, Meter } from "./parts.tsx";
+
+/** The share of visits that broke in each test, oldest first. Lower is better. */
+function Trend({ history }: { history: ServiceStats["history"] }) {
+	const width = 160;
+	const height = 32;
+	const x = (i: number) =>
+		history.length === 1 ? width / 2 : 4 + (i / (history.length - 1)) * (width - 8);
+	const y = (score: number) => height - 4 - (score / 100) * (height - 8);
+	const scores = history.map((h) => h.score).join(", ");
+	return (
+		<svg
+			className="trend"
+			width={width}
+			height={height}
+			viewBox={`0 0 ${width} ${height}`}
+			role="img"
+			aria-label={`Observed blast radius of each test, oldest first: ${scores}`}
+		>
+			<path className="axis" d={`M0 ${height - 4}H${width}`} />
+			<polyline points={history.map((h, i) => `${x(i)},${y(h.score)}`).join(" ")} />
+			{history.map((h, i) => (
+				<circle key={h.id} cx={x(i)} cy={y(h.score)} r="3">
+					<title>{`${h.name}, ${new Date(h.at).toLocaleDateString()}: ${h.score} of 100`}</title>
+				</circle>
+			))}
+		</svg>
+	);
+}
+
+function Owner({
+	projectId,
+	origin,
+	owners,
+	onSaved,
+}: {
+	projectId: string;
+	origin: string;
+	owners: Record<string, string>;
+	onSaved: () => Promise<void>;
+}) {
+	const [name, setName] = useState(owners[origin] ?? "");
+	const [error, setError] = useState("");
+	async function save() {
+		if (name.trim() === (owners[origin] ?? "")) {
+			return;
+		}
+		setError("");
+		try {
+			await call(`/projects/${projectId}/settings`, "PUT", {
+				owners: { ...owners, [origin]: name },
+			});
+			await onSaved();
+		} catch (error_) {
+			setError(errorText(error_));
+		}
+	}
+	return (
+		<>
+			<input
+				aria-label={`Owner of ${origin}`}
+				placeholder="Add a team"
+				value={name}
+				onChange={(e) => setName(e.target.value)}
+				onBlur={() => void save()}
+				onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+			/>
+			{error && (
+				<span className="error" role="alert">
+					{error}
+				</span>
+			)}
+		</>
+	);
+}
+
+export function ServicesView({
+	projectId,
+	overview,
+	onSaved,
+}: {
+	projectId: string;
+	overview: Overview | null;
+	onSaved: () => Promise<void>;
+}) {
+	if (!overview) {
+		return <Loading />;
+	}
+	const { services, settings } = overview;
+	return (
+		<section className="panel">
+			<header>
+				<h2>Services</h2>
+				<span className="muted">Page visits out of 100 that could break, and that did</span>
+			</header>
+			{services.length === 0 ? (
+				<Empty title="No services yet">They appear here once your app makes requests.</Empty>
+			) : (
+				<div className="scroll">
+					<table>
+						<thead>
+							<tr>
+								<th>Service</th>
+								<th>Owner</th>
+								<th>At risk</th>
+								<th className="num">Tests</th>
+								<th className="num">Latest</th>
+								<th>Over time</th>
+							</tr>
+						</thead>
+						<tbody>
+							{services.map((s) => (
+								<tr key={s.origin}>
+									<td className="mono">{s.origin}</td>
+									<td>
+										<Owner
+											projectId={projectId}
+											origin={s.origin}
+											owners={settings.owners}
+											onSaved={onSaved}
+										/>
+									</td>
+									<td>
+										<Meter value={s.atRisk} />
+									</td>
+									<td className="num">{s.history.length}</td>
+									<td className="num">{s.history.at(-1)?.score ?? "–"}</td>
+									<td>
+										{s.history.length > 0 ? (
+											<Trend history={s.history} />
+										) : (
+											<span className="muted">Never tested</span>
+										)}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			)}
+			<p className="muted">
+				A test counts when it covers at least 80% of the traffic at risk, and only one service
+				fails. “At risk” is the service&apos;s most used endpoint.
+			</p>
+		</section>
+	);
+}

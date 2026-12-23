@@ -18,7 +18,8 @@
 		"test": "vp test",
 		"typecheck": "cf workers types && vp check --no-fmt --no-lint",
 		"sdk": "vp build --config vite.sdk.config.ts",
-		"e2e": "playwright test",
+		"packages": "PACKAGE=node vp build --config vite.packages.config.ts && PACKAGE=playwright vp build --config vite.packages.config.ts",
+		"e2e": "npm run packages && playwright test",
 		"start": "workerd serve --experimental -s http=*:8787 --data-dir ./data .",
 		"deploy:site": "cd site && node check.mjs && cf deploy ./public"
 	},

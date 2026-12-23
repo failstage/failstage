@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { matchesTarget } from "../../src/shared/paths.ts";
 import type { ActiveFault, Fault, Target } from "../../src/shared/protocol.ts";
+import type { HeldFault } from "./server-cookie.ts";
 
 const STORAGE_KEY = "failstage:faults";
-
-interface HeldFault extends Omit<ActiveFault, "remainingMs"> {
-	until: number;
-}
 
 export interface ChosenFault {
 	experimentId: string;
@@ -21,7 +18,9 @@ export class FaultStore {
 	private held: Array<HeldFault> = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private readonly releases = new Set<() => void>();
-	onChange: (active: boolean) => void = () => {};
+	onChange: (held: Array<HeldFault>) => void = () => {};
+	/** Runs when an outage begins, but not when a page loads during one. */
+	onStart: () => void = () => {};
 
 	/** Restores faults after a page load, so that early requests fail too. */
 	restore(): void {
@@ -36,6 +35,8 @@ export class FaultStore {
 
 	set(active: Array<ActiveFault>): void {
 		const ids = new Set(active.map((f) => f.experimentId));
+		const known = new Set(this.held.map((f) => f.experimentId));
+		const started = active.some((f) => !known.has(f.experimentId));
 		const ended = this.held.some((f) => !ids.has(f.experimentId));
 		this.held = active.map(({ remainingMs, ...rest }) => ({
 			...rest,
@@ -46,7 +47,14 @@ export class FaultStore {
 			this.release();
 		}
 		this.schedule();
-		this.onChange(this.held.length > 0);
+		this.onChange(this.held);
+		if (started) {
+			this.onStart();
+		}
+	}
+
+	get active(): Array<HeldFault> {
+		return this.held;
 	}
 
 	/** The experiment that events belong to, if one is active. */
@@ -105,7 +113,7 @@ export class FaultStore {
 				this.save();
 				this.release();
 				this.schedule();
-				this.onChange(this.held.length > 0);
+				this.onChange(this.held);
 			},
 			Math.max(0, next - Date.now()),
 		);
@@ -114,6 +122,9 @@ export class FaultStore {
 
 export const HTTP_BODY = JSON.stringify({ error: "Simulated outage" });
 
+/** GraphQL servers report most failures like this, with status 200. */
+const GRAPHQL_BODY = JSON.stringify({ data: null, errors: [{ message: "Simulated outage" }] });
+
 /** The response body for faults that answer without calling the service. */
 export function syntheticReply(fault: Fault): { status: number; body: string } | null {
 	if (fault.type === "http") {
@@ -121,6 +132,9 @@ export function syntheticReply(fault: Fault): { status: number; body: string } |
 	}
 	if (fault.type === "empty") {
 		return { status: 200, body: "" };
+	}
+	if (fault.type === "graphql") {
+		return { status: 200, body: GRAPHQL_BODY };
 	}
 	if (fault.type === "malformed") {
 		return { status: 200, body: '{"data":[{"id":1,"na' };

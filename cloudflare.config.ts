@@ -14,13 +14,16 @@ const emailFrom = process.env["FAILSTAGE_EMAIL_FROM"];
 const termsUrl = process.env["FAILSTAGE_TERMS_URL"];
 const privacyUrl = process.env["FAILSTAGE_PRIVACY_URL"];
 
+/** How many days outage results are kept. Recorded activity is kept for 30. */
+const resultDays = process.env["FAILSTAGE_RESULT_DAYS"];
+
 export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "failstage",
 		compatibilityDate: "2026-12-17",
 		entrypoint,
 		...(domain ? { domains: [domain] } : null),
-		assets: { runWorkerFirst: ["/api/*", "/connect", "/demo-api/*"] },
+		assets: { runWorkerFirst: ["/api/*", "/connect", "/collect", "/demo-api/*"] },
 		observability: {
 			enabled: true,
 			logs: { enabled: true },
@@ -38,6 +41,7 @@ export default defineConfig(({ mode }) => ({
 						EMAIL_FROM: bindings.text(emailFrom),
 					}
 				: null),
+			...(resultDays ? { RESULT_DAYS: bindings.text(resultDays) } : null),
 			...(termsUrl ? { TERMS_URL: bindings.text(termsUrl) } : null),
 			...(privacyUrl ? { PRIVACY_URL: bindings.text(privacyUrl) } : null),
 		},

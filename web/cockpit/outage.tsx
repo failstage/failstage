@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { targetKey } from "../../src/shared/paths.ts";
+import { failuresKey, targetKey } from "../../src/shared/paths.ts";
 import type {
 	EndpointStats,
 	Experiment,
+	Failure,
 	Fault,
 	FaultType,
 	LiveSession,
 	Prediction,
 	RouteStats,
+	Suggestion,
 	Target,
 	TelemetryEvent,
 } from "../../src/shared/protocol.ts";
@@ -17,8 +19,8 @@ import { CollapseIcon, useCollapsed } from "./collapse.tsx";
 import { Choice, Segments } from "./menu.tsx";
 import type { Option } from "./menu.tsx";
 import {
+	describeFailures,
 	describeFault,
-	describeTargets,
 	duration,
 	Empty,
 	JourneyLine,
@@ -85,7 +87,10 @@ function DependencyMatrix({
 							<th>Endpoint</th>
 							<th title="Page visits out of 100 that could break">At risk</th>
 							{tested && (
-								<th className="num" title="Page visits out of 100 that broke in the last test">
+								<th
+									className="num"
+									title="Page visits out of 100 that broke in the last test that covered most of them"
+								>
 									Last test
 								</th>
 							)}
@@ -138,7 +143,15 @@ function DependencyMatrix({
 											</td>
 											{tested && (
 												<td className="num">
-													{e.lastTest ? e.lastTest.score : <span className="muted">–</span>}
+													{e.lastTest ? (
+														<span
+															title={`${describeFault(e.lastTest.fault)}, ${new Date(e.lastTest.at).toLocaleDateString()}`}
+														>
+															{e.lastTest.score}
+														</span>
+													) : (
+														<span className="muted">–</span>
+													)}
 												</td>
 											)}
 											{columns.map((r) => {
@@ -190,7 +203,7 @@ function PredictionView({ prediction }: { prediction: Prediction }) {
 			</header>
 			<p className="muted">
 				The number is the share of page visits, out of 100, that this outage could break. Pages
-				without an earlier test count as broken.
+				without an earlier test of the same failure count as broken.
 			</p>
 			{affected.length === 0 ? (
 				<p>No recorded page visit used these endpoints.</p>
@@ -248,7 +261,15 @@ function Countdown({ until }: { until: number }) {
 	);
 }
 
-function Running({ projectId, experiment }: { projectId: string; experiment: Experiment }) {
+function Running({
+	projectId,
+	experiment,
+	repository,
+}: {
+	projectId: string;
+	experiment: Experiment;
+	repository: string;
+}) {
 	const live = experiment.status === "running";
 	return (
 		<section className={`panel ${live ? "running" : ""}`} aria-label="Outage in progress">
@@ -263,10 +284,10 @@ function Running({ projectId, experiment }: { projectId: string; experiment: Exp
 				{live ? (
 					<Countdown until={experiment.endsAt} />
 				) : (
-					<span className="muted">Outage over. Collecting the last events…</span>
+					<span className="muted">Outage over. Watching whether open pages recover…</span>
 				)}
 			</header>
-			<Results projectId={projectId} experiment={experiment} />
+			<Results projectId={projectId} experiment={experiment} repository={repository} />
 		</section>
 	);
 }
@@ -278,6 +299,11 @@ const FAULTS: Array<Option<FaultType>> = [
 	{ value: "hang", name: "Never responds", note: "Requests keep waiting" },
 	{ value: "empty", name: "Returns nothing", note: "An empty response" },
 	{ value: "malformed", name: "Returns broken JSON", note: "The response is cut off" },
+	{
+		value: "graphql",
+		name: "Returns a GraphQL error",
+		note: "Status 200, with errors and no data",
+	},
 	{ value: "partial", name: "Returns incomplete data", note: "Some of the data is missing" },
 ];
 const STATUSES = [500, 502, 503, 504, 429, 401, 403, 404].map((value) => ({
@@ -300,6 +326,11 @@ const TIMES = [30, 60, 120, 300, 900].map((value) => ({
 function Launch({
 	projectId,
 	targets,
+	fault,
+	setFault,
+	added,
+	setAdded,
+	failures,
 	sessions,
 	prediction,
 	blocked,
@@ -307,18 +338,19 @@ function Launch({
 }: {
 	projectId: string;
 	targets: Array<Target>;
+	fault: Fault;
+	setFault: (fault: Fault) => void;
+	/** Failures that are already part of the outage, besides the current choice. */
+	added: Array<Failure>;
+	setAdded: (failures: Array<Failure>) => void;
+	/** Everything that will fail. */
+	failures: Array<Failure>;
 	sessions: Array<LiveSession>;
 	prediction: Prediction | null;
 	blocked: boolean;
 	onClear: () => void;
 }) {
 	const [picked, setPicked] = useState<Set<string>>(new Set());
-	const [fault, setFault] = useState<Fault>({
-		type: "down",
-		status: 503,
-		latencyMs: 5000,
-		probability: 1,
-	});
 	const [durationSec, setDurationSec] = useState(120);
 	const [reload, setReload] = useState(false);
 	const [error, setError] = useState("");
@@ -328,7 +360,7 @@ function Launch({
 	let hint = "";
 	if (blocked) {
 		hint = "An outage is already running.";
-	} else if (targets.length === 0) {
+	} else if (failures.length === 0) {
 		hint = "Choose what should fail first.";
 	} else if (active.length === 0) {
 		hint = "Choose who sees it.";
@@ -339,9 +371,8 @@ function Launch({
 		setError("");
 		try {
 			await call(`/projects/${projectId}/experiments`, "POST", {
-				name: `${describeTargets(targets)}: ${describeFault(fault).toLowerCase()}`,
-				targets,
-				fault,
+				name: describeFailures(failures),
+				failures,
 				durationSec,
 				reload,
 				sessionIds: active.map((s) => s.sessionId),
@@ -362,8 +393,24 @@ function Launch({
 					</button>
 				)}
 			</header>
+			{added.map((failure, i) => (
+				<div key={failuresKey([failure])} className="added">
+					<span>{describeFailures([failure])}</span>
+					<button
+						type="button"
+						className="link"
+						onClick={() => setAdded(added.filter((_, at) => at !== i))}
+					>
+						Remove
+					</button>
+				</div>
+			))}
 			{targets.length === 0 ? (
-				<p className="muted">Nothing chosen yet. Tick what should fail in the table.</p>
+				<p className="muted">
+					{added.length > 0
+						? "Tick what else should fail, or start the outage."
+						: "Nothing chosen yet. Tick what should fail in the table."}
+				</p>
 			) : (
 				<ul className="targets mono">
 					{targets.map((t) => (
@@ -401,6 +448,18 @@ function Launch({
 				options={SHARES}
 				onChange={(probability) => setFault({ ...fault, probability })}
 			/>
+			{targets.length > 0 && (
+				<button
+					type="button"
+					className="link"
+					onClick={() => {
+						setAdded([...added, { targets, fault }]);
+						onClear();
+					}}
+				>
+					Add something that fails differently
+				</button>
+			)}
 			<h3>Who sees it</h3>
 			{sessions.length === 0 ? (
 				<p className="muted">
@@ -486,6 +545,10 @@ function describeEvent(e: TelemetryEvent): string {
 			return `${e.name}: ${e.message}`;
 		case "settle":
 			return `${e.route} ready in ${duration(e.ms)}`;
+		case "check":
+			return `${e.route}: a check ${e.ok ? "held" : "failed"}`;
+		case "silent":
+			return `${e.route}: an action failed with no visible reaction`;
 		case "vital":
 			return `${e.name} ${e.name === "LCP" ? duration(e.value) : e.value.toFixed(3)} on ${e.route}`;
 	}
@@ -507,12 +570,52 @@ function Feed({ feed }: { feed: Array<FeedItem> }) {
 	);
 }
 
+const NO_FAULT_CHOSEN: Fault = { type: "down", status: 503, latencyMs: 5000, probability: 1 };
+
+const REASONS: Record<Suggestion["reason"], (score: number) => string> = {
+	untested: (score) => `Never tested. Could break ${score} of 100 page visits.`,
+	broken: (score) => `Broke ${score} of 100 page visits last time. Test it again after a fix.`,
+	stale: () => "Passed over 30 days ago.",
+};
+
+function Suggestions({
+	suggestions,
+	onChoose,
+}: {
+	suggestions: Array<Suggestion>;
+	onChoose: (suggestion: Suggestion) => void;
+}) {
+	return (
+		<section className="panel" aria-label="Suggestions">
+			<h2>Test next</h2>
+			{suggestions.map((s) => (
+				<div key={targetKey(s.target)} className="row suggestion">
+					<div>
+						<div>
+							<span className="mono">
+								{s.target.method} {s.target.path}
+							</span>
+							: {describeFault(s.fault).toLowerCase()}
+						</div>
+						<div className="muted">{REASONS[s.reason](s.score)}</div>
+					</div>
+					<button type="button" className="end" onClick={() => onChoose(s)}>
+						Choose
+					</button>
+				</div>
+			))}
+		</section>
+	);
+}
+
 export function OutageView({ projectId, state }: { projectId: string; state: ProjectState }) {
 	const { overview, running, sessions, feed } = state;
 	const [collapsed, toggleCollapsed] = useCollapsed("outage");
 	const [chosen, setChosen] = useState<Set<string>>(new Set());
 	const [prediction, setPrediction] = useState<Prediction | null>(null);
 	const [error, setError] = useState("");
+	const [fault, setFault] = useState(NO_FAULT_CHOSEN);
+	const [added, setAdded] = useState<Array<Failure>>([]);
 	const endpoints = overview?.endpoints;
 	const key = [...chosen].sort().join("\n");
 	const targets = useMemo<Array<Target>>(
@@ -522,13 +625,17 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 				.map(({ method, origin, path }) => ({ method, origin, path })),
 		[endpoints, key],
 	);
+	const failures = useMemo(
+		() => (targets.length > 0 ? [...added, { targets, fault }] : added),
+		[added, targets, fault],
+	);
 	// Runs again when new history arrives, so the prediction stays current.
 	useEffect(() => {
-		if (targets.length === 0) {
+		if (failures.length === 0) {
 			return undefined;
 		}
 		let current = true;
-		call<Prediction>(`/projects/${projectId}/predict`, "POST", { targets }).then(
+		call<Prediction>(`/projects/${projectId}/predict`, "POST", { failures }).then(
 			(p) => {
 				if (current) {
 					setPrediction(p);
@@ -540,7 +647,7 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 		return () => {
 			current = false;
 		};
-	}, [projectId, targets]);
+	}, [projectId, failures]);
 
 	if (!overview) {
 		return <Loading />;
@@ -549,8 +656,22 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 		<div className="columns" data-collapsed={collapsed}>
 			<div className="stack">
 				{running.map((e) => (
-					<Running key={e.id} projectId={projectId} experiment={e} />
+					<Running
+						key={e.id}
+						projectId={projectId}
+						experiment={e}
+						repository={overview.settings.repository}
+					/>
 				))}
+				{failures.length === 0 && running.length === 0 && overview.suggestions.length > 0 && (
+					<Suggestions
+						suggestions={overview.suggestions}
+						onChoose={(s) => {
+							setChosen(new Set([targetKey(s.target)]));
+							setFault(s.fault);
+						}}
+					/>
+				)}
 				<section className="panel" aria-label="Endpoints">
 					<header>
 						<h2>What should fail?</h2>
@@ -586,7 +707,7 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 						{error}
 					</p>
 				)}
-				{targets.length > 0 && prediction && <PredictionView prediction={prediction} />}
+				{failures.length > 0 && prediction && <PredictionView prediction={prediction} />}
 			</div>
 			<div className="stack dock">
 				<button
@@ -605,7 +726,12 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 					projectId={projectId}
 					targets={targets}
 					sessions={sessions}
-					prediction={targets.length > 0 ? prediction : null}
+					fault={fault}
+					setFault={setFault}
+					added={added}
+					setAdded={setAdded}
+					failures={failures}
+					prediction={failures.length > 0 ? prediction : null}
 					onClear={() => setChosen(new Set())}
 					blocked={running.some((e) => e.status === "running")}
 				/>

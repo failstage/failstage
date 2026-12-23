@@ -2,41 +2,22 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type {
 	Experiment,
-	Fault,
 	Journey,
 	PageSnapshot,
 	RouteResult,
 	Severity,
-	Target,
 } from "../../src/shared/protocol.ts";
+import {
+	duration,
+	evidence,
+	issueFor,
+	newIssueUrl,
+	percent,
+	resultLink,
+} from "../../src/shared/report.ts";
 import { call } from "./api.ts";
 
-export const percent = (value: number) => `${Math.round(value * 100)}%`;
-export const duration = (ms: number | null) =>
-	ms === null ? "–" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
-
-export function describeFault(fault: Fault): string {
-	const share = fault.probability < 1 ? `, ${percent(fault.probability)} of requests` : "";
-	const names: Record<Fault["type"], string> = {
-		down: "Unreachable",
-		http: `HTTP ${fault.status}`,
-		latency: `${duration(fault.latencyMs)} slower`,
-		hang: "Never responds",
-		empty: "Empty response",
-		malformed: "Broken JSON",
-		partial: "Missing data",
-	};
-	return names[fault.type] + share;
-}
-
-export function describeTargets(targets: Array<Target>): string {
-	const [first] = targets;
-	if (!first) {
-		return "";
-	}
-	const name = first.path === "*" ? first.origin : `${first.method} ${first.path}`;
-	return targets.length > 1 ? `${name} and ${targets.length - 1} more` : name;
-}
+export { describeFailures, describeFault, duration, percent } from "../../src/shared/report.ts";
 
 const STATUS: Record<Severity, { label: string; color: string; path: string }> = {
 	broken: { label: "Broken", color: "var(--critical)", path: "M4 4l8 8M12 4l-8 8" },
@@ -190,12 +171,68 @@ const VERDICT: Record<RouteResult["verdict"], string> = {
 	untested: "Open this page to test it",
 };
 
-export function Results({ projectId, experiment }: { projectId: string; experiment: Experiment }) {
+/** What went wrong on a page, and a ready-made issue about it. */
+function Findings({
+	projectId,
+	experiment,
+	route,
+	repository,
+}: {
+	projectId: string;
+	experiment: Experiment;
+	route: RouteResult;
+	repository: string;
+}) {
+	const link = resultLink(location.origin, projectId, experiment.id);
+	const issue = issueFor(experiment, route, link);
+	return (
+		<div className="finding">
+			<div className="row">
+				<Status severity={route.severity} />
+				<strong className="mono">{route.route}</strong>
+				<span className="end row">
+					{repository && (
+						<a href={newIssueUrl(repository, issue)} target="_blank" rel="noreferrer">
+							Create issue
+						</a>
+					)}
+					<CopyButton className="link" text={`# ${issue.title}\n\n${issue.body}`}>
+						Copy as issue
+					</CopyButton>
+				</span>
+			</div>
+			<ul>
+				{evidence(route).map((line) => (
+					<li key={line}>{line.replaceAll("`", "")}</li>
+				))}
+			</ul>
+		</div>
+	);
+}
+
+const RECOVERED = new Map<boolean | null | undefined, string>([
+	[true, "Yes"],
+	[false, "No"],
+]);
+
+export function Results({
+	projectId,
+	experiment,
+	repository,
+}: {
+	projectId: string;
+	experiment: Experiment;
+	repository: string;
+}) {
 	const { result, prediction } = experiment;
 	const [open, setOpen] = useState<string | null>(null);
 	if (!result) {
 		return null;
 	}
+	const findings =
+		experiment.status === "done"
+			? result.routes.filter((r) => r.severity === "broken" || r.severity === "degraded")
+			: [];
 	const pictured =
 		result.routes.find((r) => r.route === open) ?? result.routes.find((r) => r.hasDuring);
 	const base = `/projects/${projectId}/snapshot?experiment=${experiment.id}&route=${encodeURIComponent(pictured?.route ?? "")}`;
@@ -227,6 +264,7 @@ export function Results({ projectId, experiment }: { projectId: string; experime
 								<th className="num">Failed requests</th>
 								<th className="num">Text lost</th>
 								<th className="num">Ready in</th>
+								<th title="Whether an open page healed by itself after the outage">Recovered</th>
 								<th>New errors</th>
 								<th />
 							</tr>
@@ -247,6 +285,7 @@ export function Results({ projectId, experiment }: { projectId: string; experime
 											<span className="muted"> / {duration(r.baselineSettleMs)}</span>
 										)}
 									</td>
+									<td>{RECOVERED.get(r.recovered) ?? "–"}</td>
 									<td className="mono">{r.errors.join("; ") || "–"}</td>
 									<td>
 										{r.hasDuring && (
@@ -259,6 +298,20 @@ export function Results({ projectId, experiment }: { projectId: string; experime
 							))}
 						</tbody>
 					</table>
+				</div>
+			)}
+			{findings.length > 0 && (
+				<div className="stack" style={{ gap: 10 }}>
+					<h2>What to fix</h2>
+					{findings.map((r) => (
+						<Findings
+							key={r.route}
+							projectId={projectId}
+							experiment={experiment}
+							route={r}
+							repository={repository}
+						/>
+					))}
 				</div>
 			)}
 			{pictured?.hasDuring && (

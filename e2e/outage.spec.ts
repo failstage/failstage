@@ -240,3 +240,39 @@ test("each failure type reaches the app as a real failure would", async ({ page 
 	const partial = '200 {"products":null}';
 	expect(await run("partial")).toMatchObject({ viaFetch: partial, viaXhr: partial });
 });
+
+test("one GraphQL operation can fail while others work", async ({ page }) => {
+	await page.routeWebSocket(/\/connect/, () => {});
+	await page.route("**/graphql", (route) => route.fulfill({ json: { data: "real" } }));
+	await page.addInitScript(() => {
+		const fault = { type: "graphql", status: 503, latencyMs: 0, probability: 1 };
+		const targets = [{ method: "POST", origin: location.origin, path: "/graphql#Cart" }];
+		const until = Date.now() + 60_000;
+		sessionStorage.setItem(
+			"failstage:faults",
+			JSON.stringify([{ experimentId: "x", targets, fault, until }]),
+		);
+	});
+	await page.goto("/demo/#/cart");
+	const answers = await page.evaluate(async () => {
+		const body = (name: string) => JSON.stringify({ query: `query ${name} { total }` });
+		const init = (name: string) => ({ method: "POST", body: body(name) });
+		const viaXhr = new Promise<string>((resolve) => {
+			const xhr = new XMLHttpRequest();
+			xhr.open("POST", "/graphql");
+			xhr.addEventListener("load", () => resolve(xhr.responseText));
+			xhr.send(body("Cart"));
+		});
+		const text = async (response: Promise<Response>) => (await response).text();
+		return Promise.all([
+			text(fetch("/graphql", init("Cart"))),
+			text(fetch(new Request("/graphql", init("Cart")))),
+			viaXhr,
+			text(fetch("/graphql", init("Search"))),
+			text(fetch(new Request("/graphql", init("Search")))),
+		]);
+	});
+	const failed = '{"data":null,"errors":[{"message":"Simulated outage"}]}';
+	const real = '{"data":"real"}';
+	expect(answers).toEqual([failed, failed, failed, real, real]);
+});

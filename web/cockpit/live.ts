@@ -92,7 +92,7 @@ export function useProject(projectId: string) {
 		};
 	}, [projectId, refresh]);
 
-	return { connected, sessions, running, feed, overview, history };
+	return { connected, sessions, running, feed, overview, history, refresh };
 }
 
 export type ProjectState = ReturnType<typeof useProject>;
