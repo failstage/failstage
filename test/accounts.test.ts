@@ -129,6 +129,17 @@ describe("invitations", () => {
 		const removeOwner = `/workspaces/${owner.workspace.id}/members/${owner.account.userId}`;
 		expect((await as(mate, removeOwner, "DELETE")).status).toBe(403);
 		expect((await as(owner.cookie, removeOwner, "DELETE")).status).toBe(409);
+		// Members can change a project, but only an owner can delete it.
+		const project = await (await createProject(owner.cookie, owner.workspace.id)).json<Project>();
+		const path = `/projects/${project.id}`;
+		const renamed = await as(mate, path, "PUT", { name: "Renamed", origins: [SITE] });
+		expect(renamed.status).toBe(200);
+		expect((await as(mate, path, "DELETE")).status).toBe(403);
+		expect((await as(owner.cookie, `${path}/overview`)).status).toBe(200);
+		// Owning another workspace doesn't help.
+		const other = await join("other@d.test", "Other");
+		expect((await as(other.cookie, path, "DELETE")).status).toBe(404);
+		expect((await as(owner.cookie, path, "DELETE")).status).toBe(200);
 		// Removing the member ends their access.
 		const { members } = await (
 			await as(owner.cookie, `/workspaces/${owner.workspace.id}/team`)

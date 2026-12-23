@@ -112,12 +112,15 @@ type Frame = (page: ProjectPage | null, children: ReactNode) => ReactNode;
 
 function ProjectPages({
 	project,
+	isOwner,
 	page: chosen,
 	item,
 	frame,
 	onChanged,
 }: {
 	project: Project;
+	/** Whether the signed-in person owns the project's workspace. */
+	isOwner: boolean;
 	page: ProjectPage | null;
 	/** The outage to show in the history. */
 	item: string | null;
@@ -165,7 +168,7 @@ function ProjectPages({
 					/>
 				)}
 				{page === "setup" && (
-					<SetupView project={project} online={online} onSaved={onChanged}>
+					<SetupView project={project} online={online} isOwner={isOwner} onSaved={onChanged}>
 						<TokensForm projectId={project.id} />
 						{state.overview && (
 							<>
@@ -338,6 +341,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 			<ProjectPages
 				key={project.id}
 				project={project}
+				isOwner={workspace?.role === "owner"}
 				page={route.at === "project" ? route.page : null}
 				item={(route.at === "project" && route.item) || null}
 				frame={frame}

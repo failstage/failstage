@@ -336,7 +336,7 @@ async function projectAdminApi(
 	call: Call,
 	project: Project,
 	rest: Array<string>,
-	userId: string,
+	{ userId, isOwner }: { userId: string; isOwner: boolean },
 ): Promise<Response | null> {
 	const { request, ctx } = call;
 	const registry = registryOf(ctx);
@@ -348,6 +348,9 @@ async function projectAdminApi(
 			return Response.json(await registry.updateProject(project.id, name, origins));
 		}
 		case "DELETE ":
+			if (!isOwner) {
+				return fail(403, "Only an owner can delete a project.");
+			}
 			await registry.deleteProject(project.id);
 			logSecurity("project-deleted", { project: project.id, user: userId });
 			await room.destroy();
@@ -453,14 +456,13 @@ async function signedInApi(call: Call, account: Account, route: string): Promise
 		return workspace ? workspaceApi(call, workspace, rest) : notFound();
 	}
 	if (section === "projects") {
-		const project = workspaces.flatMap((w) => w.projects).find((p) => p.id === id);
-		if (!project) {
+		const workspace = workspaces.find((w) => w.projects.some((p) => p.id === id));
+		const project = workspace?.projects.find((p) => p.id === id);
+		if (!workspace || !project) {
 			return notFound();
 		}
-		return (
-			(await projectAdminApi(call, project, rest, account.userId)) ??
-			projectApi(call, project, rest)
-		);
+		const person = { userId: account.userId, isOwner: workspace.role === "owner" };
+		return (await projectAdminApi(call, project, rest, person)) ?? projectApi(call, project, rest);
 	}
 	return notFound();
 }

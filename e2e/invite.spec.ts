@@ -60,6 +60,22 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 		await customer.screenshot({ path: `${shots}/7-team.png`, animations: "disabled" });
 	}
 
+	// Teammates can change the project, but only its owner can delete it.
+	await customer.getByLabel("Email address to invite").fill(`mate-${email}`);
+	await customer.getByLabel("Email address to invite").press("Enter");
+	const mate = await (await browser.newContext()).newPage();
+	await mate.goto(await customer.locator("pre code").innerText());
+	await mate.getByRole("button", { name: "Accept invitation" }).click();
+	await mate.getByRole("link", { name: "Setup" }).click();
+	await expect(mate.getByText("Only an owner can delete this project.")).toBeVisible();
+	await expect(mate.getByRole("button", { name: "Save changes" })).toBeVisible();
+	await expect(mate.getByRole("button", { name: "Delete project" })).toHaveCount(0);
+	if (shots) {
+		await mate.screenshot({ path: `${shots}/9-member.png`, fullPage: true });
+	}
+	await customer.getByRole("link", { name: "Setup" }).click();
+	await expect(customer.getByRole("button", { name: "Delete project" })).toBeVisible();
+
 	await admin.reload();
 	await admin.getByRole("link", { name: "Admin" }).click();
 	const row = admin.getByRole("row").filter({ hasText: email });
