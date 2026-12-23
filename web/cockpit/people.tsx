@@ -145,7 +145,30 @@ export function TeamView({ workspace, account }: { workspace: Workspace; account
 							<td>{m.email || "Administrator"}</td>
 							<td className="muted">{m.role === "owner" ? "Owner" : "Member"}</td>
 							<td className="num">
-								{isOwner && m.userId !== account.userId && (
+								{isOwner && m.userId !== account.userId && m.email && (
+									<ConfirmButton
+										className="link"
+										title={
+											m.role === "owner" ? `Make ${m.email} a member?` : `Make ${m.email} an owner?`
+										}
+										text={
+											m.role === "owner"
+												? "They can no longer invite or remove people, or delete projects."
+												: "They can invite and remove people, including you, and delete projects."
+										}
+										action={m.role === "owner" ? "Make member" : "Make owner"}
+										onConfirm={() =>
+											void change(() =>
+												call(`${base}/members/${m.userId}`, "PUT", {
+													role: m.role === "owner" ? "member" : "owner",
+												}),
+											)
+										}
+									>
+										{m.role === "owner" ? "Make member" : "Make owner"}
+									</ConfirmButton>
+								)}{" "}
+								{isOwner && m.userId !== account.userId && m.email && (
 									<ConfirmButton
 										className="link"
 										title={`Remove ${m.email}?`}
@@ -277,7 +300,7 @@ function WorkspaceRow({
 							{workspace.members
 								.filter((m) => m.email)
 								.map((m) => (
-									<div key={m.userId}>
+									<div key={m.userId} className="row">
 										<button
 											type="button"
 											className="link"
@@ -294,6 +317,19 @@ function WorkspaceRow({
 										>
 											Create sign-in link for {m.email}
 										</button>
+										{m.role === "member" && (
+											<ConfirmButton
+												className="link"
+												title={`Make ${m.email} an owner?`}
+												text={`They can invite and remove people in ${workspace.name}, and delete its projects. Only do this if the workspace asked for it.`}
+												action="Make owner"
+												onConfirm={() =>
+													void change(() => call(`${path}/owner`, "PUT", { userId: m.userId }))
+												}
+											>
+												Make owner
+											</ConfirmButton>
+										)}
 									</div>
 								))}
 							{link && (

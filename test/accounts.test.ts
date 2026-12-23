@@ -150,6 +150,62 @@ describe("invitations", () => {
 	});
 });
 
+describe("owners", () => {
+	/** Adds a teammate to someone's workspace. */
+	async function addMate(cookie: string, workspaceId: string, email: string) {
+		const outbox: Array<Sent> = [];
+		await as(cookie, `/workspaces/${workspaceId}/invites`, "POST", { email }, outbox);
+		const token = tokenIn(outbox[0].text);
+		const mate = cookieOf(await as("", "/auth/accept", "POST", { token }));
+		const { userId } = await (await as(mate, "/me")).json<Account>();
+		return { cookie: mate, userId };
+	}
+	const roleOf = async (cookie: string) =>
+		(await (await as(cookie, "/me")).json<Account>()).workspaces[0]?.role;
+
+	it("can make others owners, and hand a workspace over", async () => {
+		const owner = await join("owner@o.test", "Oscar");
+		const mate = await addMate(owner.cookie, owner.workspace.id, "mate@o.test");
+		const base = `/workspaces/${owner.workspace.id}`;
+		const mine = `${base}/members/${owner.account.userId}`;
+		const theirs = `${base}/members/${mate.userId}`;
+
+		expect((await as(mate.cookie, theirs, "PUT", { role: "owner" })).status).toBe(403);
+		expect((await as(owner.cookie, theirs, "PUT", { role: "admin" })).status).toBe(400);
+		const outsider = await join("outsider@o.test", "Elsewhere");
+		expect((await as(outsider.cookie, theirs, "PUT", { role: "owner" })).status).toBe(404);
+		const stranger = `${base}/members/${outsider.account.userId}`;
+		expect((await as(owner.cookie, stranger, "PUT", { role: "owner" })).status).toBe(409);
+		// There is always an owner.
+		expect((await as(owner.cookie, mine, "PUT", { role: "member" })).status).toBe(409);
+		expect(await roleOf(mate.cookie)).toBe("member");
+
+		expect((await as(owner.cookie, theirs, "PUT", { role: "owner" })).status).toBe(200);
+		expect(await roleOf(mate.cookie)).toBe("owner");
+		expect((await as(mate.cookie, mine, "PUT", { role: "member" })).status).toBe(200);
+		expect(await roleOf(owner.cookie)).toBe("member");
+		expect((await as(owner.cookie, theirs, "DELETE")).status).toBe(403);
+		expect((await as(mate.cookie, mine, "DELETE")).status).toBe(200);
+	});
+
+	it("can be appointed by the administrator, whose own place is safe", async () => {
+		const owner = await join("gone@p.test", "Papa");
+		const mate = await addMate(owner.cookie, owner.workspace.id, "mate@p.test");
+		const path = `/admin/workspaces/${owner.workspace.id}/owner`;
+		const body = { userId: mate.userId };
+		expect((await as(mate.cookie, path, "PUT", body)).status).toBe(404);
+		expect((await as(admin, path, "PUT", body)).status).toBe(200);
+		expect(await roleOf(mate.cookie)).toBe("owner");
+
+		const helper = await addMate(admin, "main", "helper@p.test");
+		await as(admin, `/workspaces/main/members/${helper.userId}`, "PUT", { role: "owner" });
+		const { userId } = await (await as(admin, "/me")).json<Account>();
+		const place = `/workspaces/main/members/${userId}`;
+		expect((await as(helper.cookie, place, "PUT", { role: "member" })).status).toBe(409);
+		expect((await as(helper.cookie, place, "DELETE")).status).toBe(409);
+	});
+});
+
 describe("sign-in links", () => {
 	it("work once, and only for people with an account", async () => {
 		await join("signin@e.test", "Echo");
