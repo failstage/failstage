@@ -209,9 +209,19 @@ export function parseFailures(value: unknown): Array<Failure> {
 			},
 		];
 	}
-	const failures = list(f["failures"], 20).map((entry) => {
-		const failure = fields(entry);
-		return { targets: parseTargets(failure["targets"]), fault: fault(failure["fault"]) };
+	const failures = list(f["failures"], 20).map((entry): Failure => {
+		const { targets, fault: how, from, to } = fields(entry);
+		const failure: Failure = { targets: parseTargets(targets), fault: fault(how) };
+		if (from !== undefined) {
+			failure.from = number(from, 0, 1800);
+		}
+		if (to !== undefined) {
+			failure.to = number(to, 0, 1800);
+			if (failure.to <= (failure.from ?? 0)) {
+				throw new InvalidInput("A stage must end after it starts.");
+			}
+		}
+		return failure;
 	});
 	if (failures.length === 0) {
 		throw new InvalidInput("Choose at least one endpoint.");
@@ -241,6 +251,9 @@ function required(value: unknown, max: number, message: string): string {
 	return entered;
 }
 
+/** Hash routes are already patterns. Other paths may contain ids. */
+const route = (path: string) => (path.includes("#") ? text(path) : normalizePath(text(path)));
+
 /** Only the given settings are changed. */
 export function parseSettings(value: unknown): Partial<ProjectSettings> {
 	const f = fields(value);
@@ -265,9 +278,8 @@ export function parseSettings(value: unknown): Partial<ProjectSettings> {
 	} else if (f["traffic"] !== undefined) {
 		const traffic = new Map<string, number>();
 		for (const [path, visits] of Object.entries(fields(f["traffic"])).slice(0, 2000)) {
-			// Hash routes are already patterns. Other paths may contain ids.
-			const route = path.includes("#") ? text(path) : normalizePath(text(path));
-			traffic.set(route, (traffic.get(route) ?? 0) + number(visits, 0, 1e12));
+			const page = route(path);
+			traffic.set(page, (traffic.get(page) ?? 0) + number(visits, 0, 1e12));
 		}
 		if (![...traffic.values()].some((visits) => visits > 0)) {
 			throw new InvalidInput("Add at least one page with visits.");
@@ -282,6 +294,37 @@ export function parseSettings(value: unknown): Partial<ProjectSettings> {
 				settings.owners[text(origin)] = owner;
 			}
 		}
+	}
+	if (f["journeys"] !== undefined) {
+		settings.journeys = list(f["journeys"], 20).map((entry) => {
+			const j = fields(entry);
+			const steps = list(j["steps"], 10)
+				.map((step) => text(step).trim())
+				.filter(Boolean)
+				.map(route);
+			if (steps.length === 0) {
+				throw new InvalidInput("Add the pages of the journey.");
+			}
+			return {
+				id: text(j["id"] ?? crypto.randomUUID(), 40),
+				name: required(j["name"], 80, "Give the journey a name."),
+				steps: [...new Set(steps)],
+			};
+		});
+	}
+	if (f["groups"] !== undefined) {
+		settings.groups = list(f["groups"], 20).map((entry) => {
+			const g = fields(entry);
+			const origins = [...new Set(list(g["origins"], 50).map((origin) => text(origin)))];
+			if (origins.length < 2) {
+				throw new InvalidInput("Choose at least two services that fail together.");
+			}
+			return {
+				id: text(g["id"] ?? crypto.randomUUID(), 40),
+				name: required(g["name"], 80, "Give the group a name."),
+				origins,
+			};
+		});
 	}
 	if (f["repository"] !== undefined) {
 		const repository = text(f["repository"], 200)
@@ -318,13 +361,18 @@ export function parseStart(value: unknown): StartExperiment {
 	if (sessionIds.length === 0 && !label) {
 		throw new InvalidInput("Choose at least one session.");
 	}
+	const failures = parseFailures(f);
+	const durationSec = Math.round(number(f["durationSec"], 5, 1800));
+	if (failures.some(({ from = 0 }) => from >= durationSec)) {
+		throw new InvalidInput("The outage ends before its last stage starts.");
+	}
 	return {
 		name: text(f["name"], 120).trim() || "Untitled outage",
-		failures: parseFailures(f),
+		failures,
 		sessionIds,
 		label,
 		context: runContext(f["context"]),
-		durationSec: Math.round(number(f["durationSec"], 5, 1800)),
+		durationSec,
 		reload: f["reload"] === true,
 	};
 }

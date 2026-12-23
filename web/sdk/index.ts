@@ -109,6 +109,8 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		giveUpTimer: ReturnType<typeof setTimeout> | undefined;
 		captureTimer: ReturnType<typeof setTimeout> | undefined;
 		firstFaultAt: number;
+		/** The latest stage of the outage that touched this page. */
+		stage: number;
 		prev: string | null;
 		/** Set until the visit is reported. */
 		reportTimer: ReturnType<typeof setTimeout> | undefined;
@@ -216,11 +218,12 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		}, RECOVERY);
 	}
 
-	/** Notes the page's first contact with an outage, and pictures it soon after. */
-	function touch(of: Visit, experimentId: string, startedAt: number): void {
+	/** Notes the page's first contact with each stage, and pictures it soon after. */
+	function touch(of: Visit, experimentId: string, startedAt: number, stage: number): void {
 		of.exp = experimentId;
-		if (of.captureTimer === undefined && of.firstFaultAt === 0) {
+		if (of.captureTimer === undefined && (of.firstFaultAt === 0 || of.stage !== stage)) {
 			of.firstFaultAt = startedAt;
+			of.stage = stage;
 			captureExperiment = experimentId;
 			of.captureTimer = setTimeout(() => captureDuring(of, experimentId), CAPTURE_DELAY);
 		}
@@ -333,6 +336,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 			giveUpTimer: undefined,
 			captureTimer: undefined,
 			firstFaultAt: 0,
+			stage: 0,
 			prev,
 			reportTimer: undefined,
 			exp: null,
@@ -341,7 +345,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		visit = of;
 		// The server's own failures can't be seen from here, so picture every page.
 		if (hasServer && faults.experimentId) {
-			touch(of, faults.experimentId, performance.now());
+			touch(of, faults.experimentId, performance.now(), 0);
 		}
 		of.giveUpTimer = setTimeout(() => {
 			if (of.requests === 0) {
@@ -412,7 +416,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		live(target: Target, chosen: ChosenFault | null, status: number, startedAt: number) {
 			reportVisit(visit);
 			if (chosen) {
-				touch(visit, chosen.experimentId, startedAt);
+				touch(visit, chosen.experimentId, startedAt, chosen.stage);
 			}
 			connection.queue({
 				k: "request",
@@ -427,7 +431,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 				exp: chosen?.experimentId ?? faults.experimentId,
 			});
 		},
-		begin(target: Target, chosen: { experimentId: string; fault: { type: string } } | null) {
+		begin(target: Target, chosen: ChosenFault | null) {
 			const of = visit;
 			const startedAt = performance.now();
 			const trigger: "interaction" | "load" =
@@ -453,7 +457,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 			of.requests++;
 			clearTimeout(of.quietTimer);
 			if (chosen) {
-				touch(of, chosen.experimentId, startedAt);
+				touch(of, chosen.experimentId, startedAt, chosen.stage);
 				if (trigger === "interaction") {
 					watchFeedback(of, chosen.experimentId);
 				}

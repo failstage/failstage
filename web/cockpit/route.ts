@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 
 export const PROJECT_PAGES = [
 	"outages",
+	"resilience",
+	"wiring",
 	"checks",
 	"services",
 	"usage",

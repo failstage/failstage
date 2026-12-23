@@ -59,6 +59,11 @@ export function Route({ path }: { path: string }) {
 	));
 }
 
+/** The address of a service. Without https://, which nearly all of them have. */
+export function Service({ origin }: { origin: string }) {
+	return <span className="mono">{origin.replace(/^https:\/\//, "")}</span>;
+}
+
 export function Empty({ title, children }: { title: string; children: ReactNode }) {
 	return (
 		<div className="empty">
@@ -107,7 +112,7 @@ export function JourneyLine({
 				</span>
 			))}
 			<span className="muted">
-				{journey.sessions} {journey.sessions === 1 ? "session" : "sessions"}
+				{journey.name ?? `${journey.sessions} ${journey.sessions === 1 ? "session" : "sessions"}`}
 			</span>
 		</div>
 	);

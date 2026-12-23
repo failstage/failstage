@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
 	findJourneys,
-	MIN_COVERAGE,
 	percentile,
 	predict,
 	suggest,
@@ -9,7 +8,8 @@ import {
 	verify,
 } from "../shared/analysis.ts";
 import type { Observation } from "../shared/analysis.ts";
-import { failuresKey, faultKey, matchesTarget, targetKey } from "../shared/paths.ts";
+import { MIN_COVERAGE } from "../shared/gaps.ts";
+import { failuresKey, faultKey, matchesTarget, targetKey, targetsOf } from "../shared/paths.ts";
 import type {
 	ActiveFault,
 	Check,
@@ -18,6 +18,7 @@ import type {
 	Experiment,
 	ExperimentResult,
 	Failure,
+	GroupStats,
 	Journey,
 	LiveSession,
 	Overview,
@@ -33,6 +34,8 @@ import type {
 	Target,
 	TelemetryEvent,
 } from "../shared/protocol.ts";
+import { collectFindings, journeyRisks, resilienceMap } from "../shared/resilience.ts";
+import { windowOf } from "../shared/stages.ts";
 import { parseSdkMessage } from "./validate.ts";
 
 const DAY = 86_400_000;
@@ -396,12 +399,18 @@ export class ProjectRoom extends DurableObject<Env> {
 		const active: Array<ActiveFault> = this.experiments("status = 'running' AND ends_at > ?", now)
 			.filter((e) => e.sessionIds.includes(sessionId))
 			.flatMap((e) =>
-				e.failures.map((failure) => ({
-					...failure,
-					experimentId: e.id,
-					remainingMs: e.endsAt - now,
-				})),
-			);
+				e.failures.map((failure) => {
+					const { since, until } = windowOf(failure, e.startedAt, e.endsAt);
+					return {
+						...failure,
+						experimentId: e.id,
+						remainingMs: until - now,
+						...(failure.from === undefined ? null : { startsInMs: since - now }),
+					};
+				}),
+			)
+			// Stages that are over.
+			.filter((fault) => fault.remainingMs > 0);
 		this.sendTo(ws, { type: "faults", active, reload });
 	}
 
@@ -488,7 +497,15 @@ export class ProjectRoom extends DurableObject<Env> {
 				.toArray()
 				.map(({ key, value }) => [key, JSON.parse(value) as unknown]),
 		) as Partial<ProjectSettings>;
-		return { checks: [], traffic: null, owners: {}, repository: "", ...saved };
+		return {
+			checks: [],
+			traffic: null,
+			owners: {},
+			journeys: [],
+			groups: [],
+			repository: "",
+			...saved,
+		};
 	}
 
 	updateSettings(changes: Partial<ProjectSettings>): ProjectSettings {
@@ -614,8 +631,16 @@ export class ProjectRoom extends DurableObject<Env> {
 			return;
 		}
 		// Pictures are accepted only for an experiment that really exists.
-		if (this.experiments("id = ? AND status != 'done'", exp).length === 0) {
+		const [experiment] = this.experiments("id = ? AND status != 'done'", exp);
+		if (!experiment) {
 			return;
+		}
+		// Later stages can be milder. The page at its worst is what counts.
+		if (phase === "during" && experiment.failures.some((f) => f.from !== undefined)) {
+			const worst = this.snapshot(exp, route, phase);
+			if (worst && worst.text <= s.text) {
+				return;
+			}
 		}
 		const saved = this.sql
 			.exec<{ n: number }>(
@@ -693,7 +718,7 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 
 	predict(failures: Array<Failure>): Prediction {
-		const targets = failures.flatMap((f) => f.targets);
+		const targets = targetsOf(failures);
 		const visitsByRoute = new Map<string, Set<string>>();
 		for (const row of this.sql.exec<{
 			route: string;
@@ -714,7 +739,67 @@ export class ProjectRoom extends DurableObject<Env> {
 			exposed: new Map([...visitsByRoute].map(([route, visits]) => [route, visits.size])),
 			known: this.knownOutcomes(failures),
 			weights: this.weights(),
-			journeys: this.journeys(),
+			journeys: this.watchedJourneys(),
+		});
+	}
+
+	/** Critical journeys first, then the common ones that aren't among them. */
+	private watchedJourneys(): Array<Journey> {
+		const critical = this.settings().journeys.map(({ name, steps }) => ({
+			name,
+			steps,
+			sessions: 0,
+		}));
+		const known = new Set(critical.map((j) => j.steps.join("\n")));
+		return [...critical, ...this.journeys().filter((j) => !known.has(j.steps.join("\n")))];
+	}
+
+	/** The combined risk of services that would fail together. */
+	private groupStats(
+		visits: Map<string, number>,
+		share: (route: string) => number,
+		finished: Array<Experiment>,
+	): Array<GroupStats> {
+		const { groups } = this.settings();
+		if (groups.length === 0) {
+			return [];
+		}
+		const exposed = groups.map(() => new Map<string, Set<string>>());
+		for (const { route, visit, origin } of this.sql.exec<{
+			route: string;
+			visit: string;
+			origin: string;
+		}>("SELECT DISTINCT route, visit, origin FROM requests WHERE exp IS NULL")) {
+			for (const [i, group] of groups.entries()) {
+				if (group.origins.includes(origin)) {
+					const routes = exposed[i];
+					routes.set(route, (routes.get(route) ?? new Set()).add(visit));
+				}
+			}
+		}
+		return groups.map((group, i) => {
+			let score = 0;
+			for (const [route, calling] of exposed[i]) {
+				const total = visits.get(route) ?? 0;
+				score += total === 0 ? 0 : share(route) * Math.min(1, calling.size / total);
+			}
+			const test = finished.findLast((e) => {
+				const origins = new Set(targetsOf(e.failures).map((t) => t.origin));
+				return (
+					e.result !== null &&
+					e.result.coverage >= MIN_COVERAGE &&
+					e.result.routes.length > 0 &&
+					origins.size === group.origins.length &&
+					group.origins.every((origin) => origins.has(origin))
+				);
+			});
+			return {
+				...group,
+				score: Math.round(score * 100),
+				lastTest: test?.result
+					? { id: test.id, at: test.startedAt, score: test.result.score }
+					: null,
+			};
 		});
 	}
 
@@ -787,12 +872,13 @@ export class ProjectRoom extends DurableObject<Env> {
 			}
 		}
 		const tested = new Map<string, ServiceStats["history"]>();
-		for (const e of this.experiments("status = 'done' ORDER BY started_at")) {
+		const finished = this.experiments("status = 'done' ORDER BY started_at");
+		for (const e of finished) {
 			// An outage that few people ran into says little about resilience.
 			if (!e.result || e.result.coverage < MIN_COVERAGE || e.result.routes.length === 0) {
 				continue;
 			}
-			const targets = e.failures.flatMap((f) => f.targets);
+			const targets = targetsOf(e.failures);
 			const origins = new Set(targets.map((t) => t.origin));
 			for (const origin of origins.size === 1 ? origins : []) {
 				const list = tested.get(origin) ?? [];
@@ -801,7 +887,10 @@ export class ProjectRoom extends DurableObject<Env> {
 			}
 			const [failure] = e.failures;
 			const [target] = targets;
-			const stats = targets.length === 1 && target ? endpoints.get(targetKey(target)) : undefined;
+			const stats =
+				targets.length === 1 && e.failures.length === 1 && target
+					? endpoints.get(targetKey(target))
+					: undefined;
 			if (stats && failure) {
 				const { fault } = failure;
 				stats.lastTest = { fault, score: e.result.score, at: e.startedAt };
@@ -818,6 +907,7 @@ export class ProjectRoom extends DurableObject<Env> {
 			stats.routes.sort((a, b) => b.exposure - a.exposure);
 		}
 		const list = [...endpoints.values()].sort((a, b) => b.score - a.score || b.calls - a.calls);
+		const findings = collectFindings(list, finished);
 		const origins = new Set([...list.map((e) => e.origin), ...tested.keys()]);
 		const seen = [...visits.keys()].reduce((sum, route) => sum + share(route), 0);
 		return {
@@ -830,6 +920,9 @@ export class ProjectRoom extends DurableObject<Env> {
 				atRisk: Math.max(0, ...list.filter((e) => e.origin === origin).map((e) => e.score)),
 				history: (tested.get(origin) ?? []).slice(-50),
 			})),
+			resilience: resilienceMap(list, findings, settings.journeys),
+			journeyRisks: journeyRisks(settings.journeys, list, findings, new Set(visits.keys())),
+			groups: this.groupStats(visits, share, finished),
 			visits: total,
 			since: this.sql
 				.exec<{ t: number | null }>("SELECT MIN(t) AS t FROM visits WHERE exp IS NULL")

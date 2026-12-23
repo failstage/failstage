@@ -27,10 +27,11 @@ interface Visit {
 }
 
 function isFault(value: unknown): value is HeldFault {
-	const { targets, fault, until, experimentId } = value as Partial<HeldFault>;
+	const { targets, fault, since, until, experimentId } = value as Partial<HeldFault>;
 	return (
 		Array.isArray(targets) &&
 		FAULT_TYPES.some((type) => type === fault?.type) &&
+		(since === undefined || typeof since === "number") &&
 		typeof until === "number" &&
 		typeof experimentId === "string"
 	);
@@ -61,7 +62,8 @@ function choose(faults: Array<HeldFault>, request: Target): HeldFault | null {
 	const now = Date.now();
 	return (
 		faults.find(
-			({ until, targets, fault }) =>
+			({ since = 0, until, targets, fault }) =>
+				since <= now &&
 				until > now &&
 				targets.some((target) => matchesTarget(target, request)) &&
 				Math.random() < fault.probability,

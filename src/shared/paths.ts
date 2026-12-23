@@ -85,8 +85,28 @@ export function faultKey(fault: Fault): string {
 
 /** Identifies what failed and how, whatever order it was chosen in. */
 export function failuresKey(failures: ReadonlyArray<Failure>): string {
-	return failures
-		.flatMap(({ targets, fault }) => targets.map((t) => `${targetKey(t)} ${faultKey(fault)}`))
-		.sort()
-		.join("\n");
+	const lines: Array<string> = [];
+	const stages = new Map<string, Array<string>>();
+	// Stages count in the order they happen, but not how long each one lasts.
+	const ordered = failures.toSorted((a, b) => (a.from ?? 0) - (b.from ?? 0));
+	for (const { targets, fault, from } of ordered) {
+		for (const target of targets) {
+			const key = targetKey(target);
+			if (from === undefined) {
+				lines.push(`${key} ${faultKey(fault)}`);
+			} else {
+				stages.set(key, [...(stages.get(key) ?? []), faultKey(fault)]);
+			}
+		}
+	}
+	for (const [key, faults] of stages) {
+		lines.push(`${key} ${faults.join(" then ")}`);
+	}
+	return lines.sort().join("\n");
+}
+
+/** Each endpoint once, although every stage of an outage repeats them. */
+export function targetsOf(failures: ReadonlyArray<Failure>): Array<Target> {
+	const targets = failures.flatMap((f) => f.targets);
+	return [...new Map(targets.map((t) => [targetKey(t), t])).values()];
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { targetsOf } from "./paths.ts";
 import type { Experiment, Failure, Fault, RouteResult, Target } from "./protocol.ts";
 
 export const percent = (value: number) => `${Math.round(value * 100)}%`;
@@ -30,9 +31,17 @@ export function describeTargets(targets: Array<Target>): string {
 }
 
 export function describeFailures(failures: Array<Failure>): string {
-	return failures
-		.map((f) => `${describeTargets(f.targets)}: ${describeFault(f.fault).toLowerCase()}`)
-		.join("; ");
+	const parts: Array<string> = [];
+	for (const { targets, fault, from = 0 } of failures) {
+		const what = describeFault(fault).toLowerCase();
+		// A later stage continues the sentence about the same endpoints.
+		if (from > 0 && parts.length > 0) {
+			parts.push(`${parts.pop()}, then ${what}`);
+		} else {
+			parts.push(`${describeTargets(targets)}: ${what}`);
+		}
+	}
+	return parts.join("; ");
 }
 
 export const SEVERITY_NAMES: Record<RouteResult["severity"], string> = {
@@ -122,11 +131,14 @@ const bullets = (lines: Array<string>) => lines.map((line) => `- ${line}`).join(
 
 /** An issue that someone can act on without having seen the outage. */
 export function issueFor(experiment: Experiment, r: RouteResult, link: string): Issue {
-	const failures = experiment.failures.flatMap(({ targets, fault }) =>
-		targets.map((t) => `${code(`${t.method} ${t.origin}${t.path}`)}: ${describeFault(fault)}`),
+	const failures = experiment.failures.flatMap(({ targets, fault, from }) =>
+		targets.map(
+			(t) =>
+				`${code(`${t.method} ${t.origin}${t.path}`)}: ${describeFault(fault)}${from === undefined ? "" : `, from ${from} seconds in`}`,
+		),
 	);
 	const fixes = likelyFixes(r, experiment.failures);
-	const what = describeTargets(experiment.failures.flatMap((f) => f.targets));
+	const what = describeTargets(targetsOf(experiment.failures));
 	const sections = [
 		`${code(r.route)} was **${SEVERITY_NAMES[r.severity].toLowerCase()}** in a simulated outage.`,
 		`## What failed\n${bullets(failures)}`,

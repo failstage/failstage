@@ -333,6 +333,101 @@ describe("automation", () => {
 		expect(await list("scenario=Picks&branch=other")).toBe(0);
 	}, 20_000);
 
+	it("maps resilience, critical journeys and shared failures", async () => {
+		const { project, api, withToken } = await setUp("Resilience");
+		const other = { ...target, origin: "https://pay.test", path: "/session" };
+		const { socket } = await connect(project.key);
+		const next = inbox(socket!);
+		socket!.send(JSON.stringify({ ...hello, sessionId: "buyer", label: "" }));
+		await next();
+		const t = Date.now();
+		const visit = { k: "visit", t, visit: "v1", route: "/", prev: null, exp: null };
+		const call = {
+			k: "request",
+			t,
+			status: 200,
+			ms: 5,
+			trigger: "load",
+			faulted: false,
+			exp: null,
+		};
+		socket!.send(
+			JSON.stringify({
+				type: "events",
+				route: "/",
+				events: [
+					visit,
+					{ ...visit, visit: "v2", route: "/pay", prev: "/" },
+					{ ...call, visit: "v1", route: "/", ...target },
+					{ ...call, visit: "v2", route: "/pay", ...other },
+				],
+			}),
+		);
+		const overview = async () => (await withToken("current/overview")).json<Overview>();
+		await expect.poll(async () => (await overview()).visits).toBe(2);
+
+		const put = (body: object) => request(`${api}/settings`, "PUT", body);
+		expect((await put({ groups: [{ name: "One", origins: [target.origin] }] })).status).toBe(400);
+		expect((await put({ journeys: [{ name: "Empty", steps: [" "] }] })).status).toBe(400);
+		const saved = await put({
+			groups: [{ name: "Region", origins: [target.origin, other.origin] }],
+			journeys: [{ name: "Buy", steps: ["/", "/pay"] }],
+		});
+		expect(saved.status).toBe(200);
+		const before = await overview();
+		// Each service alone puts half of the visits at risk, and together all of them.
+		expect(before.resilience.map((s) => s.atRisk)).toEqual([50, 50]);
+		expect(before.groups).toMatchObject([{ name: "Region", score: 100, lastTest: null }]);
+		expect(before.journeyRisks[0]?.services).toHaveLength(2);
+
+		const start = (failures: Array<object>) =>
+			withToken("current/experiments", "POST", {
+				name: "x",
+				failures,
+				sessionIds: ["buyer"],
+				durationSec: 10,
+			});
+		expect((await start([{ targets: [target], fault: down, from: 10 }])).status).toBe(400);
+		expect((await start([{ targets: [target], fault: down, from: 5, to: 5 }])).status).toBe(400);
+		const response = await start([
+			{ targets: [target], fault: { ...down, type: "hang" }, from: 0, to: 4 },
+			{ targets: [target], fault: down, from: 4 },
+		]);
+		expect(response.status).toBe(201);
+		const { id, prediction } = await response.json<Experiment>();
+		expect(prediction).toMatchObject({ score: 50 });
+		expect(prediction.journeys[0]).toMatchObject({ name: "Buy", firstHit: 0 });
+		const command = await next();
+		const [first, second] = command.type === "faults" ? command.active : [];
+		expect(first).toMatchObject({ fault: { type: "hang" }, to: 4 });
+		expect(first.remainingMs).toBeLessThanOrEqual(4000);
+		expect(second.startsInMs).toBeGreaterThan(2000);
+		expect(second.remainingMs).toBeGreaterThan(8000);
+
+		// A milder picture from a later stage doesn't replace the worst one.
+		const picture = { html: "<p>x</p>", nodes: 1, width: 1, height: 1 };
+		for (const text of [10, 900]) {
+			socket!.send(
+				JSON.stringify({
+					type: "snapshot",
+					experimentId: id,
+					route: "/",
+					phase: "during",
+					snapshot: { ...picture, text },
+				}),
+			);
+		}
+		// Messages are handled in order, so the pictures are saved once this arrives.
+		socket!.send(
+			JSON.stringify({ type: "events", route: "/", events: [{ ...visit, visit: "v3" }] }),
+		);
+		await expect.poll(async () => (await overview()).visits).toBe(3);
+		const query = new URLSearchParams({ experiment: id, route: "/", phase: "during" });
+		expect(await (await withToken(`current/snapshot?${query}`)).json()).toMatchObject({ text: 10 });
+		await withToken("current/stop", "POST", { id });
+		socket!.close();
+	});
+
 	it("weighs pages by production traffic", async () => {
 		const { api, withToken } = await setUp("Traffic");
 		const traffic = { "/orders/1": 30, "/orders/2": 20, "/": 50 };

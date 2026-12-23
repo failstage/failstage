@@ -303,11 +303,10 @@ ol p {
 	font-size: 17px;
 }
 footer {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: space-between;
-	gap: 12px 32px;
-	padding-top: 24px;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+	gap: 40px 64px;
+	padding-top: 56px;
 	padding-bottom: 40px;
 	font-size: 16px;
 	color: var(--ink-2);
@@ -346,8 +345,7 @@ footer {
 	}
 }
 
-header nav,
-footer nav {
+header nav {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px 24px;
@@ -457,5 +455,68 @@ td {
 	}
 	.contents {
 		display: none;
+	}
+}
+
+.about p {
+	text-wrap: balance;
+	color: var(--ink);
+	font-weight: 650;
+	margin-bottom: 6px;
+}
+footer nav {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 28px 24px;
+}
+footer h2,
+.about p {
+	line-height: 1.25;
+}
+footer h2 {
+	font-size: 16px;
+	color: var(--ink);
+	margin-bottom: 4px;
+}
+footer ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+footer li a {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding-block: 5px;
+	text-decoration: none;
+}
+footer li a:hover {
+	color: var(--ink);
+	text-decoration: underline;
+}
+footer svg {
+	fill: currentColor;
+	flex: none;
+}
+footer small {
+	font-size: 15px;
+}
+.hosting {
+	margin-top: 36px;
+}
+@media (max-width: 800px) {
+	footer {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 32px;
+	}
+}
+@media (max-width: 520px) {
+	footer nav {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+@media (pointer: coarse) {
+	footer li a {
+		min-height: 44px;
 	}
 }

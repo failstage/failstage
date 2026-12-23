@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { failuresKey, targetKey } from "../../src/shared/paths.ts";
+import { defaultFault } from "../../src/shared/gaps.ts";
+import { targetKey } from "../../src/shared/paths.ts";
+import { unfoldEvenly } from "../../src/shared/stages.ts";
+import type { Plan } from "./resilience.tsx";
 import type {
 	EndpointStats,
 	Experiment,
@@ -318,16 +321,65 @@ const SHARES = [1, 0.5, 0.25, 0.1].map((value) => ({
 	value,
 	name: value === 1 ? "All of them" : percent(value),
 }));
+const MAX_STAGES = 5;
 const TIMES = [30, 60, 120, 300, 900].map((value) => ({
 	value,
 	name: value < 60 ? `${value} s` : `${value / 60} min`,
 }));
+
+/** Endpoints that fail in the same way, or in the same stages one after another. */
+interface Planned {
+	targets: Array<Target>;
+	faults: Array<Fault>;
+}
+
+/** How many real incidents go: a slow start, an outage, and a shaky recovery. */
+const TYPICAL: { stages: Array<Fault>; last: Fault } = {
+	stages: [defaultFault("latency"), defaultFault("down")],
+	last: { ...defaultFault("down"), probability: 0.5 },
+};
+
+function Stages({
+	stages,
+	seconds,
+	onChange,
+}: {
+	stages: Array<Fault>;
+	seconds: number;
+	onChange: (stages: Array<Fault>) => void;
+}) {
+	return (
+		<div role="group" aria-label="Earlier stages">
+			<h3>Stages, {seconds} s each</h3>
+			<ol className="stages">
+				{stages.map((stage, i) => (
+					<li key={i}>
+						<span>{describeFault(stage)}</span>
+						<button
+							type="button"
+							className="link"
+							aria-label={`Remove stage ${i + 1}`}
+							onClick={() => onChange(stages.filter((_, at) => at !== i))}
+						>
+							Remove
+						</button>
+					</li>
+				))}
+				<li>The last stage, chosen below</li>
+			</ol>
+		</div>
+	);
+}
 
 function Launch({
 	projectId,
 	targets,
 	fault,
 	setFault,
+	stages,
+	setStages,
+	durationSec,
+	setDurationSec,
 	added,
 	setAdded,
 	failures,
@@ -340,9 +392,14 @@ function Launch({
 	targets: Array<Target>;
 	fault: Fault;
 	setFault: (fault: Fault) => void;
+	/** What happens to the current choice before `fault`. Often nothing. */
+	stages: Array<Fault>;
+	setStages: (stages: Array<Fault>) => void;
+	durationSec: number;
+	setDurationSec: (seconds: number) => void;
 	/** Failures that are already part of the outage, besides the current choice. */
-	added: Array<Failure>;
-	setAdded: (failures: Array<Failure>) => void;
+	added: Array<Planned>;
+	setAdded: (added: Array<Planned>) => void;
 	/** Everything that will fail. */
 	failures: Array<Failure>;
 	sessions: Array<LiveSession>;
@@ -351,7 +408,6 @@ function Launch({
 	onClear: () => void;
 }) {
 	const [picked, setPicked] = useState<Set<string>>(new Set());
-	const [durationSec, setDurationSec] = useState(120);
 	const [reload, setReload] = useState(false);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -393,9 +449,9 @@ function Launch({
 					</button>
 				)}
 			</header>
-			{added.map((failure, i) => (
-				<div key={failuresKey([failure])} className="added">
-					<span>{describeFailures([failure])}</span>
+			{added.map(({ targets: others, faults }, i) => (
+				<div key={i} className="added">
+					<span>{describeFailures(unfoldEvenly(others, faults, durationSec))}</span>
 					<button
 						type="button"
 						className="link"
@@ -420,8 +476,15 @@ function Launch({
 					))}
 				</ul>
 			)}
+			{stages.length > 0 && (
+				<Stages
+					stages={stages}
+					seconds={Math.round(durationSec / (stages.length + 1))}
+					onChange={setStages}
+				/>
+			)}
 			<Choice
-				label="How it fails"
+				label={stages.length > 0 ? "How it fails in the last stage" : "How it fails"}
 				value={fault.type}
 				options={FAULTS}
 				onChange={(type) => setFault({ ...fault, type })}
@@ -449,16 +512,35 @@ function Launch({
 				onChange={(probability) => setFault({ ...fault, probability })}
 			/>
 			{targets.length > 0 && (
-				<button
-					type="button"
-					className="link"
-					onClick={() => {
-						setAdded([...added, { targets, fault }]);
-						onClear();
-					}}
-				>
-					Add something that fails differently
-				</button>
+				<div className="stack" style={{ gap: 8 }}>
+					{stages.length < MAX_STAGES - 1 && (
+						<button type="button" className="link" onClick={() => setStages([...stages, fault])}>
+							Add a later stage
+						</button>
+					)}
+					{stages.length === 0 && (
+						<button
+							type="button"
+							className="link"
+							onClick={() => {
+								setStages(TYPICAL.stages);
+								setFault(TYPICAL.last);
+							}}
+						>
+							Unfold like a real incident: slow, down, then unstable
+						</button>
+					)}
+					<button
+						type="button"
+						className="link"
+						onClick={() => {
+							setAdded([...added, { targets, faults: [...stages, fault] }]);
+							onClear();
+						}}
+					>
+						Add something that fails differently
+					</button>
+				</div>
 			)}
 			<h3>Who sees it</h3>
 			{sessions.length === 0 ? (
@@ -570,8 +652,6 @@ function Feed({ feed }: { feed: Array<FeedItem> }) {
 	);
 }
 
-const NO_FAULT_CHOSEN: Fault = { type: "down", status: 503, latencyMs: 5000, probability: 1 };
-
 const REASONS: Record<Suggestion["reason"], (score: number) => string> = {
 	untested: (score) => `Never tested. Could break ${score} of 100 page visits.`,
 	broken: (score) => `Broke ${score} of 100 page visits last time. Test it again after a fix.`,
@@ -608,14 +688,29 @@ function Suggestions({
 	);
 }
 
-export function OutageView({ projectId, state }: { projectId: string; state: ProjectState }) {
+export function OutageView({
+	projectId,
+	state,
+	plan,
+}: {
+	projectId: string;
+	state: ProjectState;
+	/** Filled in when the page opens. */
+	plan: Plan | null;
+}) {
 	const { overview, running, sessions, feed } = state;
 	const [collapsed, toggleCollapsed] = useCollapsed("outage");
-	const [chosen, setChosen] = useState<Set<string>>(new Set());
+	const [chosen, setChosen] = useState<Set<string>>(new Set(plan?.keys));
 	const [prediction, setPrediction] = useState<Prediction | null>(null);
 	const [error, setError] = useState("");
-	const [fault, setFault] = useState(NO_FAULT_CHOSEN);
-	const [added, setAdded] = useState<Array<Failure>>([]);
+	const [fault, setFault] = useState(plan?.fault ?? defaultFault("down"));
+	const [stages, setStages] = useState<Array<Fault>>([]);
+	const [durationSec, setDurationSec] = useState(120);
+	const [added, setAdded] = useState<Array<Planned>>([]);
+	const clear = () => {
+		setChosen(new Set());
+		setStages([]);
+	};
 	const endpoints = overview?.endpoints;
 	const key = [...chosen].sort().join("\n");
 	const targets = useMemo<Array<Target>>(
@@ -626,8 +721,11 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 		[endpoints, key],
 	);
 	const failures = useMemo(
-		() => (targets.length > 0 ? [...added, { targets, fault }] : added),
-		[added, targets, fault],
+		() =>
+			(targets.length > 0 ? [...added, { targets, faults: [...stages, fault] }] : added).flatMap(
+				(planned) => unfoldEvenly(planned.targets, planned.faults, durationSec),
+			),
+		[added, targets, stages, fault, durationSec],
 	);
 	// Runs again when new history arrives, so the prediction stays current.
 	useEffect(() => {
@@ -669,6 +767,7 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 						onChoose={(s) => {
 							setChosen(new Set([targetKey(s.target)]));
 							setFault(s.fault);
+							setStages([]);
 						}}
 					/>
 				)}
@@ -728,11 +827,15 @@ export function OutageView({ projectId, state }: { projectId: string; state: Pro
 					sessions={sessions}
 					fault={fault}
 					setFault={setFault}
+					stages={stages}
+					setStages={setStages}
+					durationSec={durationSec}
+					setDurationSec={setDurationSec}
 					added={added}
 					setAdded={setAdded}
 					failures={failures}
 					prediction={failures.length > 0 ? prediction : null}
-					onClear={() => setChosen(new Set())}
+					onClear={clear}
 					blocked={running.some((e) => e.status === "running")}
 				/>
 				<Feed feed={feed} />
