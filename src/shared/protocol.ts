@@ -127,7 +127,15 @@ export interface PageSnapshot {
 export type SnapshotPhase = "before" | "during" | "after" | "baseline";
 
 export type SdkMessage =
-	| { type: "hello"; sessionId: string; route: string; browser: string; label: string }
+	| { type: "heartbeat"; route: string }
+	| {
+			type: "hello";
+			sessionId: string;
+			route: string;
+			browser: string;
+			label: string;
+			server?: boolean;
+	  }
 	| { type: "events"; route: string; events: Array<TelemetryEvent> }
 	| {
 			type: "snapshot";
@@ -139,6 +147,7 @@ export type SdkMessage =
 	  };
 
 export type SdkCommand =
+	| { type: "lease" }
 	/** The complete set of faults for this session. Replaces any earlier set. */
 	| { type: "faults"; active: Array<ActiveFault>; reload: boolean }
 	| { type: "checks"; checks: Array<Check> }
@@ -151,6 +160,7 @@ export interface LiveSession {
 	browser: string;
 	label: string;
 	connectedAt: number;
+	server?: boolean;
 }
 
 export type Severity = "broken" | "degraded" | "resilient" | "unaffected" | "untested";
@@ -380,6 +390,9 @@ export interface Overview {
 	journeys: Array<Journey>;
 	/** Events ignored today because the project reached its daily limit. */
 	dropped: number;
+	serverAt?: number | null;
+	storageBytes?: number;
+	cleanupAt?: number | null;
 }
 
 export interface Project {

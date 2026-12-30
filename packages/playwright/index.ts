@@ -31,7 +31,11 @@ export async function joinOutage(
 	const sessionId = crypto.randomUUID();
 	if (baseURL && (!run.origins || run.origins.includes(new URL(baseURL).origin))) {
 		// The first page is rendered before the script can set this cookie.
-		const value = encodeSession({ s: sessionId, f: run.faults });
+		const value = encodeSession({
+			s: sessionId,
+			experimentId: run.faults[0]?.experimentId,
+			label: run.label,
+		});
 		await context.addCookies([{ name: SERVER_COOKIE, value, url: baseURL, sameSite: "Lax" }]);
 	}
 	// Faults are in place before the page's first request, not once it has connected.

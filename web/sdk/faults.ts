@@ -25,6 +25,19 @@ const isActive = (held: HeldFault, now: number) => (held.since ?? 0) <= now && h
  */
 export class FaultStore {
 	private held: Array<HeldFault> = [];
+	private leaseUntil = 0;
+	renew() {
+		this.leaseUntil = Date.now() + 5000;
+		try {
+			sessionStorage.setItem("failstage:lease", String(this.leaseUntil));
+		} catch {
+			/* Storage disabled. */
+		}
+	}
+	get leaseRemaining() {
+		return Math.max(0, this.leaseUntil - Date.now());
+	}
+
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	/** What waits for a fault to end, with the fault's key. */
 	private readonly releases = new Map<() => void, string>();
@@ -36,7 +49,8 @@ export class FaultStore {
 	restore(): void {
 		try {
 			const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "[]") as Array<HeldFault>;
-			this.held = saved.filter((f) => f.until > Date.now());
+			this.leaseUntil = Number(sessionStorage.getItem("failstage:lease") ?? Date.now() + 5000);
+			this.held = saved.filter((f) => f.until > Date.now() && this.leaseRemaining > 0);
 		} catch {
 			this.held = [];
 		}
@@ -44,6 +58,9 @@ export class FaultStore {
 	}
 
 	set(active: Array<ActiveFault>): void {
+		if (active.length) {
+			this.renew();
+		}
 		const known = new Set(this.held.map((f) => f.experimentId));
 		const started = active.some((f) => !known.has(f.experimentId));
 		const now = Date.now();
@@ -71,6 +88,9 @@ export class FaultStore {
 	}
 
 	choose(request: Target): ChosenFault | null {
+		if (this.held.length && !this.leaseRemaining) {
+			this.set([]);
+		}
 		const now = Date.now();
 		for (const held of this.held) {
 			if (
@@ -109,6 +129,7 @@ export class FaultStore {
 				sessionStorage.setItem(STORAGE_KEY, JSON.stringify(this.held));
 			} else {
 				sessionStorage.removeItem(STORAGE_KEY);
+				sessionStorage.removeItem("failstage:lease");
 			}
 		} catch {
 			// Storage can be blocked. Faults then last until the next page load.

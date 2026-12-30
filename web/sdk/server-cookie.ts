@@ -3,8 +3,6 @@ import type { Failure } from "../../src/shared/protocol.ts";
 
 /** Read by @failstage/node, so that requests made while rendering fail too. */
 export const SERVER_COOKIE = "failstage_session";
-/** Browsers drop larger cookies, and servers may reject them. */
-const MAX_LENGTH = 3500;
 
 export interface HeldFault extends Failure {
 	experimentId: string;
@@ -16,7 +14,8 @@ export interface HeldFault extends Failure {
 
 export interface ServerSession {
 	s: string;
-	f: Array<HeldFault>;
+	experimentId?: string;
+	label?: string;
 }
 
 export function encodeSession(session: ServerSession): string {
@@ -24,10 +23,27 @@ export function encodeSession(session: ServerSession): string {
 }
 
 export function writeServerCookie(sessionId: string, held: Array<HeldFault>): void {
-	let value = encodeSession({ s: sessionId, f: held });
-	if (value.length > MAX_LENGTH) {
-		console.warn("Failstage: too many endpoints chosen to also fail them on your server.");
-		value = encodeSession({ s: sessionId, f: [] });
+	const value = encodeSession({ s: sessionId, experimentId: held[0]?.experimentId });
+	if (!held.length) {
+		const existing = document.cookie
+			.split(/;\s*/)
+			.find((entry) => entry.startsWith(SERVER_COOKIE + "="));
+		try {
+			const active =
+				existing &&
+				(JSON.parse(decodeURIComponent(existing.slice(SERVER_COOKIE.length + 1))) as ServerSession);
+			if (active && active.experimentId && active.s !== sessionId) {
+				return;
+			}
+		} catch {
+			/* Replace malformed cookies. */
+		}
 	}
-	document.cookie = `${SERVER_COOKIE}=${value}; Path=/; SameSite=Lax`;
+	document.cookie =
+		SERVER_COOKIE +
+		"=" +
+		value +
+		"; Path=/; SameSite=Lax" +
+		(held.length ? "; Max-Age=6" : "") +
+		(location.protocol === "https:" ? "; Secure" : "");
 }

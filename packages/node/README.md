@@ -1,6 +1,6 @@
 # @failstage/node
 
-Lets [Failstage](https://github.com/failstage/failstage) outages reach the requests that your Node.js server makes while it renders pages. Only browser sessions that are part of an outage are affected.
+Lets [Failstage](https://github.com/failstage/failstage) outages reach the requests that your Node.js server makes while it renders pages. Server effects apply across tabs that share the staging cookie.
 
 Call `install` once, before the server starts:
 
@@ -32,7 +32,7 @@ export async function register() {
 Then add `data-server` to the script tag. It lets the script set a cookie, `failstage_session`, which tells your server which outage a visitor is in.
 
 > [!WARNING]
-> Turn it on for staging only. Anyone can write that cookie, and so make requests of their own fail or wait for up to 60 seconds.
+> Use isolated staging only. Set `origin` to the external staging origin behind a proxy. The adapter checks the assignment with Failstage once per incoming request before applying a plan. Without confirmation within a second, requests continue normally. Cookies contain identifiers, so use separate browser profiles for simultaneous server outages. In-flight requests can take up to 60 seconds to finish.
 
 ## Caches
 

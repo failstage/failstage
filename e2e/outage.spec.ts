@@ -180,27 +180,33 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await shoot(cockpit, "5-setup");
 });
 
-test("an outage ends by itself when the cockpit can't be reached", async ({ page }) => {
-	await page.routeWebSocket(/\/connect/, (socket) => socket.close());
-	await page.addInitScript(() => {
-		if (sessionStorage.getItem("seeded")) {
-			return;
-		}
-		sessionStorage.setItem("seeded", "1");
-		const fault = { type: "down", status: 503, latencyMs: 0, probability: 1 };
-		const targets = [{ method: "GET", origin: location.origin, path: "/demo-api/profile" }];
-		const until = Date.now() + 600_000;
-		sessionStorage.setItem(
-			"failstage:faults",
-			JSON.stringify([{ experimentId: "x", targets, fault, until }]),
-		);
+for (const state of ["closed", "silent"]) {
+	test("an outage ends by itself when the socket is " + state, async ({ page }) => {
+		await page.routeWebSocket(/\/connect/, (socket) => {
+			if (state === "closed") {
+				void socket.close();
+			}
+		});
+		await page.addInitScript(() => {
+			if (sessionStorage.getItem("seeded")) {
+				return;
+			}
+			sessionStorage.setItem("seeded", "1");
+			const fault = { type: "down", status: 503, latencyMs: 0, probability: 1 };
+			const targets = [{ method: "GET", origin: location.origin, path: "/demo-api/profile" }];
+			const until = Date.now() + 600_000;
+			sessionStorage.setItem(
+				"failstage:faults",
+				JSON.stringify([{ experimentId: "x", targets, fault, until }]),
+			);
+		});
+		await page.goto("/demo/#/account");
+		await expect(page.getByText("We can't load your details")).toBeVisible();
+		await page.waitForTimeout(6000);
+		await page.reload();
+		await expect(page.getByText("Hello, Sam Rivera")).toBeVisible();
 	});
-	await page.goto("/demo/#/account");
-	await expect(page.getByText("We can't load your details")).toBeVisible();
-	await page.waitForTimeout(6000);
-	await page.reload();
-	await expect(page.getByText("Hello, Sam Rivera")).toBeVisible();
-});
+}
 
 test("each failure type reaches the app as a real failure would", async ({ page }) => {
 	await page.routeWebSocket(/\/connect/, () => {});

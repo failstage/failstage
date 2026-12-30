@@ -2,6 +2,12 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.5.0
+
+- Replace captured DOM and CSS with layout boxes and text bars. Add local preview, pause, metrics-only mode, picture exclusions and project picture deletion. Error messages require opt-in.
+- Scope browser checks by route. Expire faults on silent connections and verify Node assignments against the live project before applying them.
+- Show storage, cleanup and last Node report in Setup. Upgrade the Node adapter and SDK together.
+
 ## 0.4.0
 
 - Invite read-only viewers and review workspace activity under Team.

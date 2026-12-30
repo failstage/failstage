@@ -20,21 +20,12 @@ const MAX_EVENTS = 200;
 
 interface Visit {
 	sessionId: string;
-	faults: Array<HeldFault>;
+	faults?: Promise<Array<HeldFault>>;
+	session: ServerSession;
+	origin: string;
 	id: string;
 	route: string;
 	events: Array<TelemetryEvent>;
-}
-
-function isFault(value: unknown): value is HeldFault {
-	const { targets, fault, since, until, experimentId } = value as Partial<HeldFault>;
-	return (
-		Array.isArray(targets) &&
-		FAULT_TYPES.some((type) => type === fault?.type) &&
-		(since === undefined || typeof since === "number") &&
-		typeof until === "number" &&
-		typeof experimentId === "string"
-	);
 }
 
 /** The cookie comes from a browser, so anything unexpected in it is ignored. */
@@ -47,12 +38,18 @@ export function readSession(cookies: string | undefined): ServerSession | null {
 		return null;
 	}
 	try {
-		const { s, f } = JSON.parse(decodeURIComponent(value)) as Partial<ServerSession>;
-		if (typeof s !== "string" || !Array.isArray(f)) {
+		const { s, experimentId, label } = JSON.parse(
+			decodeURIComponent(value),
+		) as Partial<ServerSession>;
+		if (typeof s !== "string" || !s || s.length > 40) {
 			return null;
 		}
-		const now = Date.now();
-		return { s, f: f.slice(0, MAX_FAULTS).filter((held) => isFault(held) && held.until > now) };
+		return {
+			s,
+			experimentId:
+				typeof experimentId === "string" && experimentId.length <= 40 ? experimentId : undefined,
+			label: typeof label === "string" && label.length <= 60 ? label : undefined,
+		};
 	} catch {
 		return null;
 	}
@@ -143,23 +140,103 @@ function preventCaching(response: ServerResponse): void {
 	};
 }
 
-const first = (value: string | Array<string> | undefined) =>
-	(Array.isArray(value) ? value[0] : value)?.split(",")[0]?.trim();
-
-export function install({ url, key, enabled, routes = [] }: InstallOptions): () => void {
+export function install({
+	url,
+	key,
+	enabled,
+	origin: external = undefined,
+	routes = [],
+}: InstallOptions): () => void {
 	if (!enabled) {
 		return () => {};
 	}
 	const collector = new URL("/collect", url);
 	collector.searchParams.set("key", key);
+	const assignment = new URL(collector);
+	assignment.pathname = "/assignment";
+	const publicOrigin = external ? new URL(external).origin : null;
 	const visits = new AsyncLocalStorage<Visit>();
 	const originalFetch = globalThis.fetch;
 
+	async function confirm({
+		session: { s, experimentId, label },
+		origin,
+	}: Visit): Promise<Array<HeldFault>> {
+		if (!experimentId) {
+			return [];
+		}
+		const start = Date.now();
+		try {
+			const response = await originalFetch(assignment, {
+				method: "POST",
+				redirect: "error",
+				headers: { "content-type": "application/json", origin },
+				body: JSON.stringify({ sessionId: s, experimentId, label }),
+				signal: AbortSignal.timeout(1000),
+			});
+			if (!response.ok) {
+				await response.body?.cancel();
+				return [];
+			}
+			const data = (await response.json()) as Array<HeldFault & { remainingMs: number }>;
+			if (!Array.isArray(data) || !data.length || data.length > MAX_FAULTS) {
+				return [];
+			}
+			const valid = data.every(
+				({ experimentId: id, remainingMs, targets, fault, from = 0, to = 1800 }) =>
+					id === experimentId &&
+					Number.isFinite(remainingMs) &&
+					remainingMs > 0 &&
+					remainingMs <= 1_800_000 &&
+					Number.isFinite(from) &&
+					Number.isFinite(to) &&
+					from >= 0 &&
+					to > from &&
+					to <= 1800 &&
+					FAULT_TYPES.includes(fault.type) &&
+					Number.isInteger(fault.status) &&
+					fault.status >= 400 &&
+					fault.status <= 599 &&
+					Number.isInteger(fault.latencyMs) &&
+					fault.latencyMs >= 0 &&
+					fault.latencyMs <= 60_000 &&
+					Number.isFinite(fault.probability) &&
+					fault.probability >= 0.01 &&
+					fault.probability <= 1 &&
+					Array.isArray(targets) &&
+					targets.length > 0 &&
+					targets.length <= 100 &&
+					targets.every(
+						(t) =>
+							typeof t.method === "string" &&
+							/^(?:[A-Z]{1,10}|\*)$/.test(t.method) &&
+							typeof t.origin === "string" &&
+							t.origin.length <= 300 &&
+							URL.parse(t.origin)?.origin === t.origin &&
+							typeof t.path === "string" &&
+							t.path.length <= 300 &&
+							(t.path === "*" || t.path.startsWith("/")),
+					),
+			);
+			return valid
+				? data.map(({ targets, fault, from, remainingMs }) => ({
+						targets,
+						fault,
+						from,
+						experimentId,
+						until: start + remainingMs,
+					}))
+				: [];
+		} catch {
+			return [];
+		}
+	}
 	function report({ sessionId, events }: Visit, origin: string): void {
 		if (events.length === 0) {
 			return;
 		}
 		originalFetch(collector, {
+			redirect: "error",
 			method: "POST",
 			headers: { "content-type": "application/json", origin },
 			body: JSON.stringify({ sessionId, events: events.slice(0, MAX_EVENTS) }),
@@ -174,16 +251,25 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 			.catch(() => null);
 	}
 
-	function visitOf(request: IncomingMessage, session: ServerSession): Visit {
+	function visitOf(request: IncomingMessage, session: ServerSession): Visit | null {
 		const { referer, rsc, "sec-fetch-dest": destination } = request.headers;
 		// Requests that a page makes to its own server belong to that page, unless
 		// Next.js uses them to open the next one.
 		const isPage =
 			destination === undefined || destination === "document" || rsc !== undefined || !referer;
-		const page = new URL(isPage ? (request.url ?? "/") : referer, "http://localhost");
+		const page = URL.parse(isPage ? (request.url ?? "/") : referer, "http://localhost");
+		const origin =
+			publicOrigin ??
+			URL.parse(
+				("encrypted" in request.socket ? "https://" : "http://") + (request.headers.host ?? ""),
+			)?.origin;
+		if (!page || !origin) {
+			return null;
+		}
 		return {
 			sessionId: session.s,
-			faults: session.f,
+			session,
+			origin,
 			id: crypto.randomUUID(),
 			route: normalizePath(page.pathname, routes),
 			events: [],
@@ -207,14 +293,13 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 				return run();
 			}
 			const visit = visitOf(request, session);
-			if (session.f.length > 0) {
+			if (!visit) {
+				return run();
+			}
+			if (session.experimentId) {
 				preventCaching(response);
 			}
-			const isEncrypted = "encrypted" in request.socket;
-			const scheme =
-				first(request.headers["x-forwarded-proto"]) ?? (isEncrypted ? "https" : "http");
-			const host = first(request.headers["x-forwarded-host"]) ?? request.headers.host ?? "";
-			response.once("close", () => report(visit, `${scheme}://${host}`));
+			response.once("close", () => report(visit, visit.origin));
 			return visits.run(visit, run);
 		} as typeof emit;
 		return () => {
@@ -222,7 +307,7 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 		};
 	});
 
-	const failstageFetch: typeof fetch = (input, init) => {
+	const failstageFetch: typeof fetch = async (input, init) => {
 		const visit = visits.getStore();
 		const call = () => originalFetch(input, init);
 		if (!visit) {
@@ -240,7 +325,9 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 			origin: parsed.origin,
 			path: normalizePath(parsed.pathname, routes) + (operation ? `#${operation}` : ""),
 		};
-		const chosen = fillsSharedCache(input, init) ? null : choose(visit.faults, target);
+		const shared = fillsSharedCache(input, init);
+		const faults = await (visit.faults ??= confirm(visit));
+		const chosen = shared ? null : choose(faults, target);
 		const startedAt = performance.now();
 		const record = (status: number) => {
 			visit.events.push({
@@ -253,7 +340,8 @@ export function install({ url, key, enabled, routes = [] }: InstallOptions): () 
 				ms: Math.round(performance.now() - startedAt),
 				trigger: "load",
 				faulted: chosen !== null,
-				exp: chosen?.experimentId ?? visit.faults[0]?.experimentId ?? null,
+				exp: chosen?.experimentId ?? faults[0]?.experimentId ?? null,
+				stage: chosen?.from ?? 0,
 			});
 		};
 		const signal = init?.signal ?? request?.signal ?? undefined;

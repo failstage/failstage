@@ -154,12 +154,15 @@ export function parseCollected(
 export function parseSdkMessage(raw: string, now: number): SdkMessage {
 	const f = fields(JSON.parse(raw));
 	switch (f["type"]) {
+		case "heartbeat":
+			return { type: "heartbeat", route: text(f["route"]) };
 		case "hello":
 			return {
 				type: "hello",
 				sessionId: text(f["sessionId"], 40),
 				route: text(f["route"]),
 				browser: text(f["browser"], 60),
+				server: f["server"] === true,
 				label: text(f["label"], 60),
 			};
 		case "events":

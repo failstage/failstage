@@ -57,6 +57,24 @@ test("server outages stay out of shared caches, and belong to the right page", a
 			body += chunk.toString();
 		});
 		request.on("end", () => {
+			if (request.url?.startsWith("/assignment?")) {
+				const { experimentId } = JSON.parse(body) as { experimentId: string };
+				response.end(
+					JSON.stringify(
+						experimentId === "x"
+							? [
+									{
+										experimentId,
+										remainingMs: 60_000,
+										targets: [{ method: "GET", origin: api.url, path: "/item" }],
+										fault: { type: "http", status: 503, latencyMs: 0, probability: 1 },
+									},
+								]
+							: [],
+					),
+				);
+				return;
+			}
 			events.push(...(JSON.parse(body) as { events: Array<TelemetryEvent> }).events);
 			response.end();
 		});
@@ -84,14 +102,7 @@ test("server outages stay out of shared caches, and belong to the right page", a
 	const uninstall = install({ url: collector.url, key: "pk_test", enabled: true });
 	const cookie = `failstage_session=${encodeSession({
 		s: "one",
-		f: [
-			{
-				experimentId: "x",
-				until: Date.now() + 60_000,
-				targets: [{ method: "GET", origin: api.url, path: "/item" }],
-				fault: { type: "http", status: 503, latencyMs: 0, probability: 1 },
-			},
-		],
+		experimentId: "x",
 	})}`;
 	const visit = async (path: string, headers: Record<string, string> = {}) =>
 		(await original(site.url + path, { headers: { cookie, ...headers } })).status;
@@ -121,6 +132,11 @@ test("server outages stay out of shared caches, and belong to the right page", a
 		// The Next.js dev server puts the original back after each edit.
 		globalThis.fetch = original;
 		expect(await visit("/plain")).toBe(503);
+		expect(
+			await visit("/plain", {
+				cookie: "failstage_session=" + encodeSession({ s: "one", experimentId: "stopped" }),
+			}),
+		).toBe(200);
 	} finally {
 		uninstall();
 		site.close();

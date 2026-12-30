@@ -169,7 +169,9 @@ export class ProjectRoom extends DurableObject<Env> {
 			CREATE TABLE IF NOT EXISTS silent (
 				exp TEXT NOT NULL, route TEXT NOT NULL, PRIMARY KEY (exp, route)
 			);
-			CREATE TABLE IF NOT EXISTS baseline_runs (
+			CREATE TABLE IF NOT EXISTS diagnostics (name TEXT PRIMARY KEY,t INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS leases (session TEXT PRIMARY KEY,origin TEXT NOT NULL,exp TEXT NOT NULL,until INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS baseline_runs (
 				label TEXT PRIMARY KEY, until INTEGER NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS baselines (
@@ -270,11 +272,12 @@ export class ProjectRoom extends DurableObject<Env> {
 				code: message.sessionId.slice(0, 4).toUpperCase(),
 				route: message.route,
 				browser: message.browser,
+				server: message.server,
 				label: message.label,
 				connectedAt: Date.now(),
 			};
 			ws.serializeAttachment({ ...attachment, session } satisfies Attachment);
-			const { checks } = this.settings();
+			const checks = this.settings().checks.filter((c) => c.route === session.route);
 			if (checks.length > 0) {
 				this.sendTo(ws, { type: "checks", checks });
 			}
@@ -285,6 +288,20 @@ export class ProjectRoom extends DurableObject<Env> {
 		}
 		const { session } = attachment;
 		if (!session) {
+			return;
+		}
+		if (message.type === "heartbeat") {
+			const active = this.experiments("status='running' AND ends_at>?", Date.now()).find((e) =>
+				e.sessionIds.includes(session.sessionId),
+			);
+			if (active) {
+				if (session.server) {
+					this.renewServer(session.sessionId, attachment.origin, active.id);
+				}
+				this.sendTo(ws, { type: "lease" });
+			} else {
+				this.sendTo(ws, { type: "faults", active: [], reload: false });
+			}
 			return;
 		}
 		if (message.type === "snapshot") {
@@ -316,6 +333,10 @@ export class ProjectRoom extends DurableObject<Env> {
 		this.saveEvents(session.sessionId, message.events);
 		if (message.route !== session.route) {
 			const moved = { ...session, route: message.route };
+			this.sendTo(ws, {
+				type: "checks",
+				checks: this.settings().checks.filter((c) => c.route === message.route),
+			});
 			ws.serializeAttachment({ ...attachment, session: moved } satisfies Attachment);
 			this.broadcast({ type: "sessions", sessions: this.sessions() });
 		}
@@ -387,6 +408,12 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 
 	/** Events from a customer's server, for a session in one of its browsers. */
+	private diagnostic(name: string) {
+		return (
+			this.sql.exec<{ t: number }>("SELECT t FROM diagnostics WHERE name=?", name).toArray()[0]
+				?.t ?? null
+		);
+	}
 	async collect(
 		sessionId: string,
 		events: Array<TelemetryEvent>,
@@ -395,6 +422,7 @@ export class ProjectRoom extends DurableObject<Env> {
 		if (events.length === 0 || !this.withinDailyLimit(events.length, maxEvents)) {
 			return;
 		}
+		this.sql.exec("INSERT OR REPLACE INTO diagnostics VALUES ('server',?)", Date.now());
 		this.saveEvents(sessionId, events);
 		const code = sessionId.slice(0, 4).toUpperCase();
 		this.broadcast({ type: "feed", code, events });
@@ -476,6 +504,10 @@ export class ProjectRoom extends DurableObject<Env> {
 			)
 			// Stages that are over.
 			.filter((fault) => fault.remainingMs > 0);
+		const a = ws.deserializeAttachment() as Attachment;
+		if (active[0] && a.role === "sdk" && a.session?.server) {
+			this.renewServer(sessionId, a.origin, active[0].experimentId);
+		}
 		this.sendTo(ws, { type: "faults", active, reload });
 	}
 
@@ -516,6 +548,63 @@ export class ProjectRoom extends DurableObject<Env> {
 		await this.ctx.storage.deleteAll();
 	}
 
+	private renewServer(session: string, origin: string, exp: string) {
+		this.sql.exec(
+			"INSERT OR REPLACE INTO leases VALUES(?,?,?,?)",
+			session,
+			origin,
+			exp,
+			Date.now() + 5000,
+		);
+	}
+	/** A server receives only the live plan for this project, origin and assigned browser. */
+	assignment(session: string, origin: string, exp: string, label: string) {
+		const now = Date.now();
+		const [e] = this.experiments("id=? AND status='running' AND ends_at>?", exp, now);
+		if (!e) {
+			return [];
+		}
+		const granted =
+			this.sql
+				.exec(
+					"SELECT 1 FROM leases WHERE session=? AND origin=? AND exp=? AND until>?",
+					session,
+					origin,
+					exp,
+					now,
+				)
+				.toArray().length > 0;
+		if (!granted) {
+			if (
+				e.sessionIds.includes(session) ||
+				!label ||
+				label !== e.label ||
+				!e.context ||
+				!label.startsWith("ci-") ||
+				label.length < 32
+			) {
+				return [];
+			}
+			this.join({
+				sessionId: session,
+				route: "",
+				code: "",
+				label,
+				browser: "Server",
+				connectedAt: now,
+			});
+			this.renewServer(session, origin, exp);
+		}
+		return e.failures.flatMap((f) => {
+			const { since, until } = windowOf(f, e.startedAt, e.endsAt);
+			return since <= now && until > now
+				? [{ ...f, experimentId: e.id, remainingMs: until - now }]
+				: [];
+		});
+	}
+	clearPictures() {
+		this.sql.exec("DELETE FROM snapshots;DELETE FROM baselines;DELETE FROM baseline_runs;");
+	}
 	private withinDailyLimit(count: number, max: number | null): boolean {
 		const day = Math.floor(Date.now() / DAY);
 		const [row] = this.sql
@@ -591,8 +680,11 @@ export class ProjectRoom extends DurableObject<Env> {
 			this.sql.exec("INSERT OR REPLACE INTO settings VALUES (?, ?)", key, JSON.stringify(value));
 		}
 		if (changes.checks) {
-			for (const { ws } of this.sdkSockets()) {
-				this.sendTo(ws, { type: "checks", checks: changes.checks });
+			for (const { ws, session } of this.sdkSockets()) {
+				this.sendTo(ws, {
+					type: "checks",
+					checks: changes.checks.filter((c) => c.route === session.route),
+				});
 			}
 		}
 		return this.settings();
@@ -1055,6 +1147,9 @@ export class ProjectRoom extends DurableObject<Env> {
 				.toArray(),
 			journeys: this.journeys(),
 			dropped: this.droppedToday(),
+			storageBytes: this.ctx.storage.sql.databaseSize,
+			serverAt: this.diagnostic("server"),
+			cleanupAt: this.diagnostic("cleanup"),
 		};
 	}
 
@@ -1401,6 +1496,8 @@ export class ProjectRoom extends DurableObject<Env> {
 		);
 		this.sql.exec("DELETE FROM baselines WHERE t < ?", now - KEEP);
 		this.sql.exec("DELETE FROM baseline_runs WHERE until < ?", now);
+		this.sql.exec("DELETE FROM leases WHERE until<?", now);
+		this.sql.exec("INSERT OR REPLACE INTO diagnostics VALUES ('cleanup',?)", now);
 		const keepResults = Math.max(1, Number(this.env.RESULT_DAYS) || 30) * DAY;
 		this.sql.exec(
 			"DELETE FROM experiments WHERE status = 'done' AND started_at < ?",

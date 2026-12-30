@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => ({
 		compatibilityDate: "2026-12-17",
 		entrypoint,
 		...(domain ? { domains: [domain] } : null),
-		assets: { runWorkerFirst: ["/api/*", "/connect", "/collect", "/demo-api/*"] },
+		assets: { runWorkerFirst: ["/api/*", "/connect", "/collect", "/assignment", "/demo-api/*"] },
 		observability: {
 			enabled: true,
 			logs: { enabled: true },

@@ -13,7 +13,7 @@ import { writeServerCookie } from "./server-cookie.ts";
 import { takeSnapshot } from "./snapshot.ts";
 
 const SESSION_KEY = "failstage:session";
-const BEFORE_KEY = "failstage:before";
+const BEFORE_KEY = "failstage:layout-v2";
 /** Automated tests set these two before the page loads. */
 const LABEL_KEY = "failstage:label";
 const BASELINE_KEY = "failstage:baseline";
@@ -22,7 +22,7 @@ const RECOVERY = 5000;
 /** How long after the first failed request the page is captured. */
 const CAPTURE_DELAY = 3000;
 /** Faults are dropped if the cockpit can't be reached for this long. */
-const LOST_CONTACT = 5000;
+const HEARTBEAT = 1500;
 const INTERACTION_WINDOW = 1000;
 const QUIET = 500;
 const REDIRECT = 300;
@@ -83,6 +83,37 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		.split(",")
 		.map((p) => p.trim())
 		.filter(Boolean);
+	const currentRoute = () => routeOf(location, patterns);
+	const excluded = (script.dataset["exclude"] ?? "")
+		.split(",")
+		.map((r) => r.trim())
+		.filter(Boolean);
+	const pictures = (route: string) =>
+		script.dataset["metricsOnly"] === undefined &&
+		!excluded.some((r) => (r.endsWith("*") ? route.startsWith(r.slice(0, -1)) : r === route));
+	const preview = () => ({
+		route: currentRoute(),
+		browser: browserName(),
+		snapshot: pictures(currentRoute()) ? takeSnapshot() : null,
+	});
+	try {
+		sessionStorage.removeItem("failstage:before");
+		if (
+			script.dataset["paused"] !== undefined ||
+			excluded.length ||
+			script.dataset["metricsOnly"] !== undefined
+		) {
+			sessionStorage.removeItem(BEFORE_KEY);
+		}
+	} catch {
+		/* Storage disabled. */
+	}
+	if (script.dataset["paused"] !== undefined || script.dataset["preview"] !== undefined) {
+		if (script.dataset["server"] !== undefined) {
+			document.cookie = "failstage_session=; Path=/; Max-Age=0";
+		}
+		return { preview, flush: async () => {} };
+	}
 	const label = readSession(LABEL_KEY) ?? script.dataset["label"] ?? "";
 	const isBaseline = readSession(BASELINE_KEY) !== null;
 	/** The site's own server also takes part, through @failstage/node. */
@@ -94,7 +125,6 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 	faults.restore();
 
 	const now = () => Date.now();
-	const currentRoute = () => routeOf(location, patterns);
 
 	// --- Visits -------------------------------------------------------------
 	interface Visit {
@@ -127,7 +157,9 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 	let lostContact: ReturnType<typeof setTimeout> | undefined;
 	const startLostContact = () => {
 		// Failed reconnects also end up here. They must not extend the wait.
-		lostContact ??= setTimeout(() => faults.set([]), LOST_CONTACT);
+		if (faults.active.length) {
+			lostContact ??= setTimeout(() => faults.set([]), faults.leaseRemaining);
+		}
 	};
 	const connection = new Connection(endpoint.href, () => visit.route, {
 		hello: () => ({
@@ -135,6 +167,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 			sessionId,
 			route: visit.route,
 			browser: browserName(),
+			server: hasServer,
 			label,
 		}),
 		command: handleCommand,
@@ -155,7 +188,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 
 	function rememberBefore({ route, exp }: Visit): void {
 		// A page that went through an outage may still be broken.
-		if (faults.experimentId || exp || route !== currentRoute()) {
+		if (!pictures(route) || faults.experimentId || exp || route !== currentRoute()) {
 			return;
 		}
 		const snapshot = takeSnapshot();
@@ -188,6 +221,10 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 	function captureDuring(of: Visit, experimentId: string): void {
 		clearTimeout(of.captureTimer);
 		of.captureTimer = undefined;
+		if (!pictures(of.route) || !pictures(currentRoute())) {
+			runChecks(of.route, "during", experimentId);
+			return;
+		}
 		const saved = before.find(([route]) => route === of.route)?.[1];
 		const sentKey = `${experimentId} ${of.route}`;
 		if (saved && !beforeSent.has(sentKey)) {
@@ -220,8 +257,15 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 			if (of !== visit || faults.experimentId) {
 				return;
 			}
-			const snapshot = takeSnapshot();
-			connection.send({ type: "snapshot", experimentId: exp, route, phase: "after", snapshot });
+			if (pictures(route) && pictures(currentRoute())) {
+				connection.send({
+					type: "snapshot",
+					experimentId: exp,
+					route,
+					phase: "after",
+					snapshot: takeSnapshot(),
+				});
+			}
 			runChecks(route, "after", exp);
 			connection.flush();
 		}, RECOVERY);
@@ -498,8 +542,22 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 
 	// --- Errors -------------------------------------------------------------
 	function reportError(error: unknown, fallback: string): void {
-		const name = error instanceof Error ? error.name : "Error";
-		const message = scrub(error instanceof Error ? error.message : fallback);
+		const name =
+			error instanceof Error &&
+			[
+				"TypeError",
+				"SyntaxError",
+				"RangeError",
+				"ReferenceError",
+				"URIError",
+				"AbortError",
+			].includes(error.name)
+				? error.name
+				: "Error";
+		const message =
+			script.dataset["errorMessages"] !== undefined
+				? scrub(error instanceof Error ? error.message : fallback)
+				: "Application error";
 		connection.queue({
 			k: "error",
 			t: now(),
@@ -533,6 +591,16 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		// Hearing from the cockpit confirms which faults should be active.
 		clearTimeout(lostContact);
 		lostContact = undefined;
+		if (command.type === "lease") {
+			if (faults.active.length) {
+				faults.renew();
+				if (hasServer) {
+					writeServerCookie(sessionId, faults.active);
+				}
+				startLostContact();
+			}
+			return;
+		}
 		const starting = command.active.length > 0 && faults.experimentId === null;
 		if (starting) {
 			rememberBefore(visit);
@@ -543,6 +611,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		}
 		connection.flush();
 		faults.set(command.active);
+		startLostContact();
 		if (starting && command.reload) {
 			location.reload();
 		}
@@ -594,6 +663,11 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		setBadge(true);
 	}
 	connection.connect();
+	setInterval(() => {
+		if (faults.active.length) {
+			connection.send({ type: "heartbeat", route: visit.route });
+		}
+	}, HEARTBEAT);
 	setTimeout(() => sendVitals(visit.route), 10_000);
 	addEventListener("pagehide", () => {
 		if (visit.captureTimer !== undefined && visit.settled) {
@@ -603,10 +677,11 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 		sendVitals(visit.route);
 		connection.flush();
 	});
-	return { flush };
+	return { flush, preview };
 }
 
 export interface FailstageHandle {
+	preview: () => { route: string; browser: string; snapshot: PageSnapshot | null };
 	flush(): Promise<void>;
 }
 
