@@ -26,6 +26,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm audit --audit-level=high --include=dev --package-lock-only
       # The type check reads the built packages.
       - run: npm run packages
       - run: npm run check
