@@ -1,150 +1,110 @@
 // SPDX-License-Identifier: MIT
 import type { PageSnapshot } from "../../src/shared/protocol.ts";
 
-/** Marks the SDK's own elements, which are left out of snapshots. */
 export const OWN_ELEMENT = "data-failstage";
-
-const MAX_CSS = 300_000;
 const MAX_HTML = 600_000;
-const SKIP = new Set(["SCRIPT", "NOSCRIPT", "TEMPLATE", "STYLE", "LINK", "META", "BASE", "TITLE"]);
-const REPLACED = new Set([
-	"IMG",
-	"PICTURE",
-	"VIDEO",
-	"CANVAS",
+const SKIP = new Set([
+	"SCRIPT",
+	"STYLE",
+	"NOSCRIPT",
+	"TEMPLATE",
+	"TEXTAREA",
+	"SELECT",
+	"INPUT",
 	"IFRAME",
 	"OBJECT",
 	"EMBED",
+	"CANVAS",
+	"VIDEO",
 	"AUDIO",
+	"IMG",
+	"SVG",
 ]);
-const VOID = new Set(["BR", "HR", "INPUT", "WBR", "COL", "AREA", "SOURCE", "TRACK"]);
-/** Layout only. Anything that can hold user data, such as `href`, is left out. */
-const ATTRIBUTES = new Set(
-	(
-		"class style dir type rows cols colspan rowspan open disabled checked hidden role width height " +
-		"viewbox d fill stroke stroke-width stroke-linecap stroke-linejoin cx cy r rx ry x y x1 y1 x2 y2 " +
-		"points transform fill-rule clip-rule opacity xmlns preserveaspectratio"
-	).split(" "),
-);
 
-/** Hides what text says but keeps its length, so the layout stays the same. */
-export function mask(text: string): string {
-	return text
-		.replaceAll(/\p{Lu}/gu, "X")
-		.replaceAll(/[\p{L}\p{M}]/gu, (char) => (char === "X" ? char : "x"))
-		.replaceAll(/\p{N}/gu, "0");
-}
-
-function escape(value: string): string {
-	return value
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;");
-}
-
-/** Snapshots must never load anything, so URLs in styles are removed. */
-function withoutUrls(css: string): string {
-	return css.replaceAll(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/gi, "none");
-}
-
-function cssOf(sheets: Iterable<CSSStyleSheet>): string {
-	let css = "";
-	for (const sheet of sheets) {
-		if (sheet.disabled) {
-			continue;
-		}
-		try {
-			for (const rule of sheet.cssRules) {
-				if (rule instanceof CSSImportRule) {
-					if (rule.styleSheet) {
-						css += cssOf([rule.styleSheet]);
-					}
-				} else if (!(rule instanceof CSSFontFaceRule)) {
-					css += `${rule.cssText}\n`;
-				}
-				if (css.length > MAX_CSS) {
-					return css;
-				}
-			}
-		} catch {
-			// The rules of a cross-origin stylesheet can't be read.
-		}
-	}
-	return css;
-}
-
-function styleTag(css: string): string {
-	return `<style>${withoutUrls(css).replaceAll("</", String.raw`<\/`)}</style>`;
-}
-
+/** Only geometry, browser-normalized colours and text bars cross the boundary.
+ * Never copy markup, style rules, identifiers or characters from the page. */
 export function takeSnapshot(): PageSnapshot {
 	let text = 0;
 	let nodes = 0;
-
-	function children(parent: ParentNode, visible: boolean): string {
-		let html = "";
+	let html = '<!doctype html><body style="margin:0;overflow:hidden">';
+	const color = (value: string) => (/^rgba?\([\d.,% ]+\)$/.test(value) ? value : "transparent");
+	function box(rect: DOMRect, background: string, radius: string, line = false) {
+		if (
+			html.length > MAX_HTML ||
+			!rect.width ||
+			!rect.height ||
+			rect.bottom < 0 ||
+			rect.right < 0 ||
+			rect.top > innerHeight ||
+			rect.left > innerWidth
+		) {
+			return;
+		}
+		const height = Math.round(rect.height * (line ? 0.64 : 1));
+		const top = Math.round(rect.top + (rect.height - height) / 2);
+		html +=
+			'<div style="position:absolute;left:' +
+			Math.round(rect.left) +
+			"px;top:" +
+			top +
+			"px;width:" +
+			Math.round(rect.width) +
+			"px;height:" +
+			height +
+			"px;background:" +
+			background +
+			";border-radius:" +
+			radius +
+			";opacity:" +
+			(line ? 0.65 : 1) +
+			'"></div>';
+	}
+	function walk(parent: ParentNode, visible: boolean, ink: string) {
 		for (const child of parent.childNodes) {
-			if (child instanceof Text) {
-				if (visible) {
-					text += child.data.replaceAll(/\s/g, "").length;
+			if (child instanceof Text && visible) {
+				const count = child.data.replaceAll(/\s/g, "").length;
+				text += count;
+				if (count && html.length <= MAX_HTML) {
+					const range = document.createRange();
+					range.selectNodeContents(child);
+					for (const rect of range.getClientRects()) {
+						box(rect, ink, "2px", true);
+					}
 				}
-				html += escape(mask(child.data));
-			} else if (child instanceof Element) {
-				html += element(child);
+			} else if (child instanceof Element && !child.hasAttribute(OWN_ELEMENT)) {
+				const tag = child.tagName.toUpperCase();
+				const show = child.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+				let foreground = ink;
+				if (show) {
+					nodes++;
+					const style = getComputedStyle(child);
+					foreground = color(style.color);
+					const background = SKIP.has(tag) ? "#9994" : color(style.backgroundColor);
+					if (background !== "rgba(0, 0, 0, 0)") {
+						box(
+							child.getBoundingClientRect(),
+							background,
+							Math.round(Number.parseFloat(style.borderRadius) || 0) + "px",
+						);
+					}
+				}
+				if (!SKIP.has(tag)) {
+					if (child.shadowRoot) {
+						walk(child.shadowRoot, show, foreground);
+					}
+					walk(child, show, foreground);
+				}
 			}
 		}
-		return html;
 	}
-
-	function element(el: Element): string {
-		const tag = el.tagName.toUpperCase();
-		if (SKIP.has(tag) || el.hasAttribute(OWN_ELEMENT)) {
-			return "";
-		}
-		const visible = el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-		if (visible) {
-			nodes++;
-		}
-		if (REPLACED.has(tag)) {
-			const { width, height } = el.getBoundingClientRect();
-			return `<span style="display:inline-block;background:#9993;width:${Math.round(width)}px;height:${Math.round(height)}px"></span>`;
-		}
-		const name = el.tagName.toLowerCase();
-		let attributes = "";
-		for (const { name: key, value } of el.attributes) {
-			// Ids are needed by stylesheets, but one with digits may identify a person.
-			const allowed = ATTRIBUTES.has(key.toLowerCase()) || (key === "id" && !/\d/.test(value));
-			if (allowed) {
-				attributes += ` ${key}="${escape(key === "style" ? withoutUrls(value) : value)}"`;
-			}
-		}
-		if (VOID.has(tag)) {
-			return `<${name}${attributes}>`;
-		}
-		let inner = "";
-		if (el.shadowRoot) {
-			const css = cssOf([...el.shadowRoot.styleSheets, ...el.shadowRoot.adoptedStyleSheets]);
-			inner += `<template shadowrootmode="open">${styleTag(css)}${children(el.shadowRoot, visible)}</template>`;
-		}
-		// What someone typed in a textarea is a child node, so leave it out.
-		if (tag !== "TEXTAREA") {
-			inner += children(el, visible);
-		}
-		return `<${name}${attributes}>${inner}</${name}>`;
+	if (document.body) {
+		walk(document.documentElement, true, "#333");
 	}
-
-	const css = cssOf([...document.styleSheets, ...document.adoptedStyleSheets]);
-	const body = document.body ? element(document.body) : "<body></body>";
-	const rootClass = escape(document.documentElement.className);
-	const rootStyle = escape(withoutUrls(document.documentElement.getAttribute("style") ?? ""));
-	const html = `<!doctype html><html class="${rootClass}" style="${rootStyle}"><head>${styleTag(css)}</head>${body}</html>`;
 	return {
-		// A page that is too large keeps its counts, which the results rely on.
 		html: html.length > MAX_HTML ? "" : html,
 		text,
 		nodes,
-		width: window.innerWidth,
-		height: window.innerHeight,
+		width: innerWidth,
+		height: innerHeight,
 	};
 }

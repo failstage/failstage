@@ -131,6 +131,28 @@ async function collect({ request, url, ctx }: Call): Promise<Response> {
 	if (Number(request.headers.get("content-length") ?? 0) > MAX_COLLECTED) {
 		return fail(413, "Send fewer events at once.");
 	}
+	if (url.pathname === "/assignment") {
+		const raw = new TextDecoder().decode(await limitedBody(request, 2048));
+		const body = JSON.parse(raw) as {
+			sessionId?: unknown;
+			experimentId?: unknown;
+			label?: unknown;
+		};
+		if (
+			typeof body?.sessionId !== "string" ||
+			body.sessionId.length > 40 ||
+			typeof body.experimentId !== "string"
+		) {
+			return fail(400, "Invalid assignment.");
+		}
+		const plan = await roomOf(ctx, found.project.id).assignment(
+			body.sessionId,
+			request.headers.get("origin")!,
+			body.experimentId,
+			typeof body.label === "string" ? body.label : "",
+		);
+		return Response.json(plan, { headers: { "cache-control": "no-store" } });
+	}
 	const { sessionId, events } = parseCollected(
 		new TextDecoder().decode(await limitedBody(request, MAX_COLLECTED)),
 		Date.now(),
@@ -439,6 +461,12 @@ async function projectAdminApi(
 			logSecurity("project-deleted", { project: project.id, user: userId });
 			await room.destroy();
 			return done();
+		case "DELETE pictures":
+			if (!isOwner) {
+				return fail(403, "Only owners can clear pictures.");
+			}
+			await room.clearPictures();
+			return done();
 		case "PUT settings":
 			return Response.json(await room.updateSettings(parseSettings(await request.json())));
 		case "GET tokens":
@@ -671,7 +699,9 @@ export default {
 		}
 		try {
 			if (
-				(url.pathname === "/connect" || url.pathname === "/collect") &&
+				(url.pathname === "/connect" ||
+					url.pathname === "/collect" ||
+					url.pathname === "/assignment") &&
 				!(await registryOf(ctx).allowIngestion(request.headers.get("cf-connecting-ip") || "local"))
 			) {
 				return fail(429, "Too many requests. Retry in a minute.");
@@ -679,7 +709,7 @@ export default {
 			if (url.pathname === "/connect") {
 				return upgradeRequired(request) ?? (await connectSdk(call));
 			}
-			if (url.pathname === "/collect") {
+			if (url.pathname === "/collect" || url.pathname === "/assignment") {
 				return await collect(call);
 			}
 			if (url.pathname.startsWith("/demo-api/")) {

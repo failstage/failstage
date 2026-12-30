@@ -153,7 +153,21 @@ test("an outage reaches requests that the site's server makes", async ({
 				{ timeout: 10_000 },
 			)
 			.toMatchObject({ route: "/product", faultedRequests: 1, hasDuring: true });
-		await request.post(`${api}/stop`, { headers, data: {} });
+		const cookie = await page.evaluate(() => document.cookie);
+		const other = await page.context().newPage();
+		await other.goto(address + "/product");
+		await expect(other.getByText("Price unavailable")).toBeVisible();
+		await page.close();
+		await expect
+			.poll(async () => (await request.get(address + "/product", { headers: { cookie } })).text(), {
+				timeout: 10_000,
+			})
+			.toContain("$189");
+		await other.close();
+		await request.post(api + "/stop", { headers, data: {} });
+		expect(
+			await (await request.get(address + "/product", { headers: { cookie } })).text(),
+		).toContain("$189");
 	} finally {
 		uninstall();
 		site.close();

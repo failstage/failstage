@@ -196,7 +196,13 @@ function ProjectPages({
 					/>
 				)}
 				{page === "setup" && (
-					<SetupView project={project} online={online} isOwner={isOwner} onSaved={onChanged}>
+					<SetupView
+						overview={state.overview}
+						project={project}
+						online={online}
+						isOwner={isOwner}
+						onSaved={onChanged}
+					>
 						{isOwner && <TokensForm projectId={project.id} />}
 						{state.overview && (
 							<>

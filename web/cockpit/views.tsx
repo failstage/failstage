@@ -260,6 +260,7 @@ export function ProjectForm({
 
 export function SetupView({
 	project,
+	overview,
 	online,
 	isOwner,
 	onSaved,
@@ -267,11 +268,41 @@ export function SetupView({
 }: {
 	project: Project;
 	online: number;
+	overview: Overview | null;
 	isOwner: boolean;
 	onSaved: () => void;
 	children: ReactNode;
 }) {
-	const snippet = `<script src="${location.origin}/sdk.js" data-key="${project.key}"></script>`;
+	const [mode, setMode] = useState("live");
+	const [metrics, setMetrics] = useState(false);
+	const [exclude, setExclude] = useState("");
+	const [status, setStatus] = useState("");
+	const attrs = [
+		metrics ? "data-metrics-only" : "",
+		mode === "live" ? "" : "data-" + mode,
+		exclude
+			? 'data-exclude="' +
+				exclude.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;") +
+				'"'
+			: "",
+	].filter(Boolean);
+	const snippet =
+		'<script src="' +
+		location.origin +
+		'/sdk.js" data-key="' +
+		project.key +
+		'"' +
+		attrs.map((s) => " " + s).join("") +
+		"></script>";
+	async function clearPictures() {
+		try {
+			await call("/projects/" + project.id + "/pictures", "DELETE");
+			setStatus("Stored pictures deleted.");
+			onSaved();
+		} catch (error) {
+			setStatus(errorText(error));
+		}
+	}
 	return (
 		<div className="setup">
 			<div className="stack">
@@ -281,6 +312,44 @@ export function SetupView({
 						Put it first in <code>&lt;head&gt;</code>, before your own scripts, so it sees every
 						request.
 					</p>
+					<div className="row">
+						<label>
+							Browser capture{" "}
+							<select value={mode} onChange={(e) => setMode(e.target.value)}>
+								<option value="live">Live</option>
+								<option value="preview">Local preview</option>
+								<option value="paused">Paused</option>
+							</select>
+						</label>
+						<label>
+							<input
+								type="checkbox"
+								checked={metrics}
+								onChange={(e) => setMetrics(e.target.checked)}
+							/>{" "}
+							Metrics only
+						</label>
+					</div>
+					{!metrics && (
+						<label>
+							Skip pictures on these routes{" "}
+							<input
+								placeholder="/account*, /checkout"
+								value={exclude}
+								onChange={(e) => setExclude(e.target.value)}
+							/>
+						</label>
+					)}
+					<p className="muted">
+						Metrics include paths and check results. Selectors and expected text are visible to
+						browsers. Keep secrets out of both.
+					</p>
+					{mode === "preview" && (
+						<p>
+							Run <code>window.__failstage.preview()</code> in your staging console to inspect the
+							route and layout locally. The script will stay offline.
+						</p>
+					)}
 					<pre>
 						<code>{snippet}</code>
 					</pre>
@@ -316,8 +385,29 @@ export function SetupView({
 					<h3>If your server makes requests while it renders pages</h3>
 					<p className="muted">
 						Add <code>data-server</code> to the script tag, and install <code>@failstage/node</code>{" "}
-						on the server. Those requests can then fail too.
+						on isolated staging. The server verifies each assignment. All tabs sharing the cookie
+						can experience the same server outage.
 					</p>
+					<p>
+						Last server report{" "}
+						{overview?.serverAt ? new Date(overview.serverAt).toLocaleString() : "—"}
+					</p>
+					<p>
+						Project storage {overview?.storageBytes?.toLocaleString() ?? "—"} bytes · Last cleanup{" "}
+						{overview?.cleanupAt ? new Date(overview.cleanupAt).toLocaleString() : "—"}
+					</p>
+					{isOwner && (
+						<ConfirmButton
+							className="danger"
+							title="Delete stored pictures?"
+							text="Deletes every picture and baseline in this project. Active browsers may still send new pictures."
+							action="Delete pictures"
+							onConfirm={() => void clearPictures()}
+						>
+							Delete stored pictures
+						</ConfirmButton>
+					)}
+					<p role="status">{status}</p>
 				</section>
 				<ProjectForm
 					key={project.id}
