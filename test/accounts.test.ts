@@ -468,3 +468,23 @@ describe("upgrading", () => {
 		});
 	});
 });
+
+it("keeps viewer invitations read-only and restricts audit history to owners", async () => {
+	const { workspace, cookie } = await join("owner@view.test", "View");
+	const project = await (await createProject(cookie, workspace.id)).json<Project>();
+	const base = "/workspaces/" + workspace.id;
+	const invite = await (
+		await as(cookie, base + "/invites", "POST", { email: "read@view.test", viewer: true })
+	).json<{ link: string }>();
+	const viewer = cookieOf(await as("", "/auth/accept", "POST", { token: tokenIn(invite.link) }));
+	expect((await (await as(viewer, "/me")).json<Account>()).workspaces[0].role).toBe("viewer");
+	const path = "/projects/" + project.id;
+	expect((await as(viewer, path + "/overview")).status).toBe(200);
+	expect((await as(viewer, path + "/stop", "POST", {})).status).toBe(403);
+	expect((await as(viewer, path + "/tokens", "POST", { name: "CI" })).status).toBe(403);
+	expect((await as(viewer, base + "/audit")).status).toBe(404);
+	expect(await (await as(cookie, base + "/audit")).json()).toMatchObject([
+		{ action: "POST invites" },
+		{ action: "POST projects" },
+	]);
+});

@@ -36,6 +36,7 @@ interface Call {
 	url: URL;
 	env: Env;
 	ctx: ExecutionContext;
+	access?: { actor: string; expires: number };
 }
 
 function fail(status: number, error: string): Response {
@@ -89,6 +90,34 @@ async function connectSdk({ request, url, ctx }: Call): Promise<Response> {
 
 const MAX_COLLECTED = 500_000;
 const MAX_BODY = 1_000_000;
+class BodyTooLarge extends Error {}
+async function limitedBody(request: Request, limit: number) {
+	const reader = (request.body as ReadableStream<Uint8Array> | null)?.getReader();
+	if (!reader) {
+		return new Uint8Array();
+	}
+	const chunks: Array<Uint8Array> = [];
+	let size = 0;
+	while (true) {
+		const next = await reader.read();
+		if (next.done) {
+			break;
+		}
+		size += next.value.byteLength;
+		if (size > limit) {
+			void reader.cancel();
+			throw new BodyTooLarge();
+		}
+		chunks.push(next.value);
+	}
+	const result = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		result.set(chunk, offset);
+		offset += chunk.length;
+	}
+	return result;
+}
 
 /** A customer's server reports the requests it made for a session here. */
 async function collect({ request, url, ctx }: Call): Promise<Response> {
@@ -99,16 +128,22 @@ async function collect({ request, url, ctx }: Call): Promise<Response> {
 	if (!found?.project.origins.includes(request.headers.get("origin") ?? "")) {
 		return fail(403, "Unknown key or origin.");
 	}
-	if (Number(request.headers.get("content-length") ?? Infinity) > MAX_COLLECTED) {
+	if (Number(request.headers.get("content-length") ?? 0) > MAX_COLLECTED) {
 		return fail(413, "Send fewer events at once.");
 	}
-	const { sessionId, events } = parseCollected(await request.text(), Date.now());
+	const { sessionId, events } = parseCollected(
+		new TextDecoder().decode(await limitedBody(request, MAX_COLLECTED)),
+		Date.now(),
+	);
 	await roomOf(ctx, found.project.id).collect(sessionId, events, found.limits.events);
 	return done();
 }
 
 /** Links carry their token after `#`, which browsers never send to a server. */
-function linkTo({ request, url }: Call, kind: "login" | "invite", token: string): string {
+function linkTo({ request, url, env }: Call, kind: "login" | "invite", token: string): string {
+	if (env.PUBLIC_ORIGIN) {
+		return env.PUBLIC_ORIGIN + "/#" + kind + "=" + token;
+	}
 	// Programs can put anything in the Origin header, so only its host was checked.
 	const https = isHttps(request) || request.headers.get("origin")?.startsWith("https:");
 	return `${https ? "https" : "http"}://${url.host}/#${kind}=${token}`;
@@ -129,8 +164,8 @@ async function publicApi(call: Call, route: string): Promise<Response | null> {
 			} satisfies PublicConfig);
 		case "POST /auth/admin": {
 			const { token } = await request.json<{ token?: unknown }>();
-			// Cloudflare sets this header. Without it, only a long token protects.
-			const address = request.headers.get("cf-connecting-ip");
+			// Our HTTPS proxy overwrites this header. Direct local installs share a counter.
+			const address = request.headers.get("cf-connecting-ip") ?? "self-hosted";
 			if (address && (await registry.isBlocked(address))) {
 				return fail(429, "Too many wrong tokens. Try again in 15 minutes.");
 			}
@@ -218,9 +253,15 @@ async function invite(
 	showLink: boolean,
 ): Promise<Response> {
 	const { request, env, ctx } = call;
-	const email = parseEmail((await request.json<{ email?: unknown }>()).email);
+	const body = await request.json<{ email?: unknown; viewer?: boolean }>();
+	const email = parseEmail(body.email);
 	const token = newToken();
-	const result = await registryOf(ctx).invite(email, workspaceId, await hashToken(token));
+	const result = await registryOf(ctx).invite(
+		email,
+		workspaceId,
+		await hashToken(token),
+		body.viewer === true,
+	);
 	if ("error" in result) {
 		return fail(409, result.error);
 	}
@@ -304,6 +345,9 @@ async function workspaceApi(
 	const registry = registryOf(ctx);
 	const [section = "", id = ""] = rest;
 	const isOwner = workspace.role === "owner";
+	if (workspace.role === "viewer" && request.method !== "GET") {
+		return fail(403, "Viewers have read-only access.");
+	}
 	switch (`${request.method} ${section}${id ? "/:id" : ""}`) {
 		case "POST projects": {
 			const { name, origins } = parseProject(await request.json());
@@ -316,6 +360,8 @@ async function workspaceApi(
 			}
 			await registry.renameWorkspace(workspace.id, parseNewWorkspaceName(await request.json()));
 			return done();
+		case "GET audit":
+			return isOwner ? Response.json(await registry.audit(workspace.id)) : notFound();
 		case "GET team":
 			return Response.json(await registry.team(workspace.id));
 		case "POST invites":
@@ -337,6 +383,7 @@ async function workspaceApi(
 			if (failure) {
 				return fail(409, failure.error);
 			}
+			await Promise.all(workspace.projects.map((p) => roomOf(ctx, p.id).closeCockpits()));
 			logSecurity("role-changed", { workspace: workspace.id, user: id, role });
 			return done();
 		}
@@ -368,10 +415,21 @@ async function projectAdminApi(
 	const registry = registryOf(ctx);
 	const room = roomOf(ctx, project.id);
 	const [section = "", id = ""] = rest;
+	if (section === "tokens" && !isOwner) {
+		return fail(403, "Only owners can manage access tokens.");
+	}
 	switch (`${request.method} ${section}${id ? "/:id" : ""}`) {
 		case "PUT ": {
 			const { name, origins } = parseProject(await request.json());
-			return Response.json(await registry.updateProject(project.id, name, origins));
+			const changed = JSON.stringify(origins) !== JSON.stringify(project.origins);
+			if (changed && !isOwner) {
+				return fail(403, "Only owners can change allowed origins.");
+			}
+			const updated = await registry.updateProject(project.id, name, origins);
+			if (changed) {
+				await room.limitOrigins(origins);
+			}
+			return Response.json(updated);
 		}
 		case "DELETE ":
 			if (!isOwner) {
@@ -386,17 +444,29 @@ async function projectAdminApi(
 		case "GET tokens":
 			return Response.json(await registry.tokens(project.id));
 		case "POST tokens": {
-			const name = parseTokenName(await request.json());
+			const body = await request.json<{ days?: number; rotate?: string }>();
+			const name = parseTokenName(body);
 			const token = `fs_${newToken()}`;
-			const created = await registry.createToken(project.id, name, await hashToken(token), userId);
+			const created = await registry.createToken(
+				project.id,
+				name,
+				await hashToken(token),
+				userId,
+				body.days,
+				body.rotate,
+			);
 			if ("error" in created) {
 				return fail(409, created.error);
+			}
+			if (body.rotate) {
+				await room.closeCockpits("token " + body.rotate);
 			}
 			logSecurity("token-created", { project: project.id, user: userId, token: created.id });
 			return Response.json({ ...created, token }, { status: 201 });
 		}
 		case "DELETE tokens/:id":
 			await registry.deleteToken(project.id, id);
+			await room.closeCockpits("token " + id);
 			logSecurity("token-deleted", { project: project.id, user: userId, token: id });
 			return done();
 		default:
@@ -424,7 +494,11 @@ async function projectApi(call: Call, project: Project, rest: Array<string>): Pr
 		}
 		case "GET live": {
 			const target = new URL(request.url);
-			target.search = "?role=cockpit";
+			target.search = new URLSearchParams({
+				role: "cockpit",
+				actor: call.access!.actor,
+				expires: String(call.access!.expires),
+			}).toString();
 			return upgradeRequired(request) ?? room.fetch(new Request(target, request));
 		}
 		case "GET overview":
@@ -467,6 +541,23 @@ async function projectApi(call: Call, project: Project, rest: Array<string>): Pr
 	}
 }
 
+async function audited(
+	call: Call,
+	workspace: string,
+	action: string,
+	detail: string,
+	response: Response,
+) {
+	if (response.ok && call.request.method !== "GET" && action !== "predict") {
+		await registryOf(call.ctx).record(
+			workspace,
+			call.access!.actor,
+			call.request.method + " " + action,
+			detail,
+		);
+	}
+	return response;
+}
 async function signedInApi(call: Call, account: Account, route: string): Promise<Response> {
 	if (route === "GET /me") {
 		return Response.json(account);
@@ -479,7 +570,15 @@ async function signedInApi(call: Call, account: Account, route: string): Promise
 	const workspaces = account.workspaces.filter((w) => !w.suspended);
 	if (section === "workspaces") {
 		const workspace = workspaces.find((w) => w.id === id);
-		return workspace ? workspaceApi(call, workspace, rest) : notFound();
+		return workspace
+			? audited(
+					call,
+					id,
+					rest[0] || "workspace",
+					rest[1] ?? "",
+					await workspaceApi(call, workspace, rest),
+				)
+			: notFound();
 	}
 	if (section === "projects") {
 		const workspace = workspaces.find((w) => w.projects.some((p) => p.id === id));
@@ -487,22 +586,44 @@ async function signedInApi(call: Call, account: Account, route: string): Promise
 		if (!workspace || !project) {
 			return notFound();
 		}
+		if (
+			workspace.role === "viewer" &&
+			call.request.method !== "GET" &&
+			route !== "POST /projects/" + project.id + "/predict"
+		) {
+			return fail(403, "Viewers have read-only access.");
+		}
 		const person = { userId: account.userId, isOwner: workspace.role === "owner" };
-		return (await projectAdminApi(call, project, rest, person)) ?? projectApi(call, project, rest);
+		return audited(
+			call,
+			workspace.id,
+			rest[0] || "project",
+			project.name + " " + (rest[1] ?? ""),
+			(await projectAdminApi(call, project, rest, person)) ??
+				(await projectApi(call, project, rest)),
+		);
 	}
 	return notFound();
 }
 
 /** For programs, such as CI. A token reaches its own project only. */
 async function tokenApi(call: Call, token: string): Promise<Response> {
-	const project = await registryOf(call.ctx).projectOfToken(await hashToken(token));
-	if (!project) {
+	const access = await registryOf(call.ctx).tokenAccess(await hashToken(token));
+	if (!access) {
 		logSecurity("token-rejected");
 		return fail(401, "That access token isn't valid.");
 	}
+	const { project } = access;
+	call.access = { actor: "token " + access.id, expires: access.expires ?? Number.MAX_SAFE_INTEGER };
 	const [, section, id, ...rest] = call.url.pathname.slice("/api".length).split("/");
 	return section === "projects" && (id === "current" || id === project.id)
-		? projectApi(call, project, rest)
+		? audited(
+				call,
+				access.workspace,
+				rest[0] || "project",
+				project.name,
+				await projectApi(call, project, rest),
+			)
 		: notFound();
 }
 
@@ -515,7 +636,12 @@ async function api(call: Call): Promise<Response> {
 		return tokenApi(call, bearer);
 	}
 	const changes = request.method !== "GET" || request.headers.has("upgrade");
-	if (changes && !isSameHost(request, url)) {
+	if (
+		changes &&
+		(env.PUBLIC_ORIGIN
+			? request.headers.get("origin") !== env.PUBLIC_ORIGIN
+			: !isSameHost(request, url))
+	) {
 		return fail(403, "Wrong origin.");
 	}
 	const response = await publicApi(call, route);
@@ -527,14 +653,29 @@ async function api(call: Call): Promise<Response> {
 		await registryOf(ctx).ensureDemo(DEMO_KEY, url.origin);
 	}
 	const account = session ? await registryOf(ctx).account(session) : null;
+	if (account && session) {
+		call.access = {
+			actor: account.userId,
+			expires: request.headers.has("upgrade") ? await registryOf(ctx).sessionExpiry(session) : 0,
+		};
+	}
 	return account ? signedInApi(call, account, route) : fail(401, "Sign in first.");
 }
 
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const url = new URL(request.url);
-		const call = { request, url, env, ctx };
+		const call: Call = { request, url, env, ctx };
+		if (env.PUBLIC_ORIGIN && url.host !== new URL(env.PUBLIC_ORIGIN).host) {
+			return fail(403, "Wrong host.");
+		}
 		try {
+			if (
+				(url.pathname === "/connect" || url.pathname === "/collect") &&
+				!(await registryOf(ctx).allowIngestion(request.headers.get("cf-connecting-ip") || "local"))
+			) {
+				return fail(429, "Too many requests. Retry in a minute.");
+			}
 			if (url.pathname === "/connect") {
 				return upgradeRequired(request) ?? (await connectSdk(call));
 			}
@@ -552,6 +693,13 @@ export default {
 			if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) {
 				return fail(413, "That is too much data for one request.");
 			}
+			if (request.body) {
+				call.request = new Request(request.url, {
+					method: request.method,
+					headers: request.headers,
+					body: await limitedBody(request, MAX_BODY),
+				});
+			}
 			const response = await api(call);
 			if (response.status !== 101) {
 				// Answers can contain sign-in links and tokens.
@@ -560,6 +708,9 @@ export default {
 			}
 			return response;
 		} catch (error) {
+			if (error instanceof BodyTooLarge) {
+				return fail(413, "Request too large.");
+			}
 			if (error instanceof InvalidInput) {
 				return fail(400, error.message);
 			}

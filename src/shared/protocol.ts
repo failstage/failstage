@@ -394,11 +394,18 @@ export type CockpitMessage =
 	| { type: "experiments"; running: Array<Experiment> }
 	| { type: "feed"; code: string; events: Array<TelemetryEvent> };
 
+export interface AuditEntry {
+	at: number;
+	actor: string;
+	action: string;
+	detail: string;
+}
 export interface ApiToken {
 	id: string;
 	name: string;
 	createdAt: number;
 	usedAt: number | null;
+	expiresAt?: number | null;
 }
 
 export interface StartExperiment {
@@ -425,7 +432,7 @@ export interface Limits {
 export interface Workspace {
 	id: string;
 	name: string;
-	role: "owner" | "member";
+	role: "owner" | "member" | "viewer";
 	suspended: boolean;
 	limits: Limits;
 	projects: Array<Project>;
@@ -440,6 +447,7 @@ export interface Account {
 }
 
 export interface PendingInvite {
+	viewer?: boolean;
 	id: string;
 	email: string;
 	expiresAt: number;
@@ -448,7 +456,7 @@ export interface PendingInvite {
 }
 
 export interface Team {
-	members: Array<{ userId: string; email: string; role: "owner" | "member" }>;
+	members: Array<{ userId: string; email: string; role: "owner" | "member" | "viewer" }>;
 	invites: Array<PendingInvite>;
 }
 

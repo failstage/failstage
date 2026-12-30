@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type {
 	Account,
+	AuditEntry,
 	AdminOverview,
 	Limits,
 	PendingInvite,
@@ -58,6 +59,7 @@ function InviteForm({
 	button: string;
 	change: (action: () => Promise<unknown>) => Promise<boolean>;
 }) {
+	const [viewer, setViewer] = useState(false);
 	const [email, setEmail] = useState("");
 	const [result, setResult] = useState<{
 		to: string;
@@ -68,7 +70,10 @@ function InviteForm({
 		event.preventDefault();
 		setResult(null);
 		const ok = await change(async () => {
-			const sent = await call<{ emailed: boolean; link: string | null }>(path, "POST", { email });
+			const sent = await call<{ emailed: boolean; link: string | null }>(path, "POST", {
+				email,
+				viewer,
+			});
 			setResult({ to: email, ...sent });
 		});
 		if (ok) {
@@ -87,6 +92,12 @@ function InviteForm({
 					value={email}
 					onChange={(e) => setEmail(e.target.value)}
 				/>
+				{path.startsWith("/workspaces/") && (
+					<label className="check">
+						<input type="checkbox" checked={viewer} onChange={() => setViewer(!viewer)} />
+						Read-only viewer
+					</label>
+				)}
 				<button type="submit" className="primary">
 					{button}
 				</button>
@@ -116,7 +127,10 @@ function Invites({
 	return invites.map((invite) => (
 		<tr key={invite.id}>
 			<td>{invite.email}</td>
-			<td className="muted">Invited, expires {new Date(invite.expiresAt).toLocaleDateString()}</td>
+			<td className="muted">
+				{invite.viewer ? "Viewer invited" : "Invited"}, expires{" "}
+				{new Date(invite.expiresAt).toLocaleDateString()}
+			</td>
 			<td className="num">
 				<button type="button" className="link" onClick={() => onCancel(invite.id)}>
 					Cancel
@@ -189,7 +203,7 @@ export function TeamView({
 	const { data, error, change } = useList<Team>(`${base}/team`);
 	const isOwner = workspace.role === "owner";
 	const people = (
-		<section className="panel people">
+		<section className="panel people" aria-label="Team members">
 			<header>
 				<h2>People in {workspace.name}</h2>
 				{workspace.limits.members !== null && (
@@ -201,10 +215,27 @@ export function TeamView({
 					{data?.members.map((m) => (
 						<tr key={m.userId}>
 							<td>{m.email || "Administrator"}</td>
-							<td className="muted">{m.role === "owner" ? "Owner" : "Member"}</td>
+							<td className="muted">
+								{m.role === "viewer" ? "Viewer" : m.role === "owner" ? "Owner" : "Member"}
+							</td>
 							<td className="num">
 								{isOwner && m.userId !== account.userId && m.email && (
 									<div className="row" style={{ justifyContent: "flex-end", gap: 16 }}>
+										{m.role !== "owner" && (
+											<button
+												type="button"
+												className="link"
+												onClick={() =>
+													void change(() =>
+														call(base + "/members/" + m.userId, "PUT", {
+															role: m.role === "viewer" ? "member" : "viewer",
+														}),
+													)
+												}
+											>
+												{m.role === "viewer" ? "Make member" : "Make viewer"}
+											</button>
+										)}
 										<ConfirmButton
 											className="link"
 											title={
@@ -229,6 +260,21 @@ export function TeamView({
 											{m.role === "owner" ? "Make member" : "Make owner"}
 										</ConfirmButton>
 
+										{m.role !== "owner" && (
+											<button
+												type="button"
+												className="link"
+												onClick={() =>
+													void change(() =>
+														call(base + "/members/" + m.userId, "PUT", {
+															role: m.role === "viewer" ? "member" : "viewer",
+														}),
+													)
+												}
+											>
+												{m.role === "viewer" ? "Make member" : "Make viewer"}
+											</button>
+										)}
 										<ConfirmButton
 											className="link"
 											title={`Remove ${m.email}?`}
@@ -274,11 +320,50 @@ export function TeamView({
 	return (
 		<div className="stack">
 			{people}
+			{isOwner && <Audit base={base} members={data?.members ?? []} />}
 			{isOwner && <RenameForm workspace={workspace} onRenamed={onRenamed} />}
 		</div>
 	);
 }
 
+function Audit({ base, members }: { base: string; members: Team["members"] }) {
+	const { data, error, change } = useList<Array<AuditEntry>>(base + "/audit");
+	const name = (id: string) => members.find((m) => m.userId === id)?.email || id;
+	return (
+		<section className="panel">
+			<header>
+				<h2>Activity log</h2>
+				<button className="link" type="button" onClick={() => void change(async () => {})}>
+					Refresh
+				</button>
+			</header>
+			<p className="muted">Last 200 workspace and project changes within 30 days.</p>
+			{error && <p role="alert">{error}</p>}
+			<div className="scroll">
+				<table>
+					<thead>
+						<tr>
+							<th>When</th>
+							<th>Who</th>
+							<th>Action</th>
+							<th>Details</th>
+						</tr>
+					</thead>
+					<tbody>
+						{data?.map((e, i) => (
+							<tr key={e.at + "-" + i}>
+								<td>{new Date(e.at).toLocaleString()}</td>
+								<td>{name(e.actor)}</td>
+								<td>{e.action}</td>
+								<td>{name(e.detail)}</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	);
+}
 const LIMITS: Array<[keyof Limits, string]> = [
 	["projects", "Projects"],
 	["members", "People"],
@@ -390,7 +475,7 @@ function WorkspaceRow({
 										>
 											Create sign-in link for {m.email}
 										</button>
-										{m.role === "member" && (
+										{m.role !== "owner" && (
 											<ConfirmButton
 												className="link"
 												title={`Make ${m.email} an owner?`}

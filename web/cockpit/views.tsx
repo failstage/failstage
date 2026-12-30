@@ -218,6 +218,7 @@ export function ProjectForm({
 				<input
 					required
 					placeholder="https://staging.example.com, http://localhost:3000"
+					readOnly={Boolean(project) && !canDelete}
 					value={origins}
 					onChange={(e) => setOrigins(e.target.value)}
 				/>

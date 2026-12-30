@@ -59,8 +59,8 @@ const DROPPED_INTERVAL = 10_000;
 
 /** Survives hibernation, unlike fields of the class. */
 type Attachment =
-	| { role: "cockpit" }
-	| { role: "sdk"; session: LiveSession | null; maxEvents: number | null };
+	| { role: "cockpit"; actor: string; expires: number }
+	| { role: "sdk"; origin: string; session: LiveSession | null; maxEvents: number | null };
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -215,7 +215,7 @@ export class ProjectRoom extends DurableObject<Env> {
 
 	// --- Connections --------------------------------------------------------
 
-	override fetch(request: Request): Response {
+	override async fetch(request: Request): Promise<Response> {
 		const { searchParams } = new URL(request.url);
 		const role = searchParams.get("role");
 		if (role === "sdk" && this.ctx.getWebSockets("sdk").length >= MAX_SOCKETS) {
@@ -224,14 +224,25 @@ export class ProjectRoom extends DurableObject<Env> {
 		const { 0: client, 1: server } = new WebSocketPair();
 		if (role === "cockpit") {
 			this.ctx.acceptWebSocket(server, ["cockpit"]);
-			server.serializeAttachment({ role } satisfies Attachment);
+			const expires = Math.min(Number(searchParams.get("expires")), Date.now() + 15 * 60_000);
+			server.serializeAttachment({
+				role,
+				actor: searchParams.get("actor") ?? "",
+				expires,
+			} satisfies Attachment);
+			await this.scheduleAlarm();
 			this.sendTo(server, { type: "sessions", sessions: this.sessions() });
 			this.sendTo(server, { type: "experiments", running: this.running() });
 		} else {
 			this.ctx.acceptWebSocket(server, ["sdk"]);
 			const limit = searchParams.get("events");
 			const maxEvents = limit === null ? null : Number(limit);
-			server.serializeAttachment({ role: "sdk", session: null, maxEvents } satisfies Attachment);
+			server.serializeAttachment({
+				role: "sdk",
+				origin: request.headers.get("origin") ?? "",
+				session: null,
+				maxEvents,
+			} satisfies Attachment);
 		}
 		return new Response(null, { status: 101, webSocket: client });
 	}
@@ -240,6 +251,10 @@ export class ProjectRoom extends DurableObject<Env> {
 		const attachment = ws.deserializeAttachment() as Attachment;
 		// The cockpit only listens. It acts through the authenticated API.
 		if (attachment.role !== "sdk" || this.isFlooding(ws) || typeof raw !== "string") {
+			return;
+		}
+		if (raw.length > 900_000) {
+			ws.close(1009, "Message too large");
 			return;
 		}
 		let message: SdkMessage;
@@ -434,6 +449,11 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 	private broadcast(message: CockpitMessage): void {
 		for (const ws of this.ctx.getWebSockets("cockpit")) {
+			const a = ws.deserializeAttachment() as Attachment;
+			if (a.role === "cockpit" && !(a.expires > Date.now())) {
+				ws.close(4001, "Renew access");
+				continue;
+			}
 			this.sendTo(ws, message);
 		}
 	}
@@ -465,8 +485,20 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 
 	/** Disconnects cockpits, whose access is checked again as they reconnect. */
-	closeCockpits(): void {
+	limitOrigins(origins: Array<string>) {
+		for (const ws of this.ctx.getWebSockets("sdk")) {
+			const a = ws.deserializeAttachment() as Attachment;
+			if (a.role === "sdk" && !origins.includes(a.origin)) {
+				ws.close(4001, "Origin changed");
+			}
+		}
+	}
+	closeCockpits(actor?: string): void {
 		for (const ws of this.ctx.getWebSockets("cockpit")) {
+			const a = ws.deserializeAttachment() as Attachment;
+			if (actor && a.role === "cockpit" && a.actor !== actor) {
+				continue;
+			}
 			ws.close(4001, "Access changed");
 		}
 	}
@@ -1335,6 +1367,14 @@ export class ProjectRoom extends DurableObject<Env> {
 		const times = this.experiments("status != 'done'").map((e) =>
 			e.status === "running" ? e.endsAt : this.finalAt(e),
 		);
+		for (const ws of this.ctx.getWebSockets("cockpit")) {
+			const a = ws.deserializeAttachment() as Attachment;
+			if (a.role !== "cockpit" || !(a.expires > Date.now())) {
+				ws.close(4001, "Renew access");
+			} else {
+				times.push(a.expires);
+			}
+		}
 		await this.ctx.storage.setAlarm(Math.min(Date.now() + DAY, ...times));
 	}
 

@@ -121,6 +121,7 @@ type Frame = (page: ProjectPage | null, children: ReactNode) => ReactNode;
 function ProjectPages({
 	project,
 	isOwner,
+	viewer,
 	page: chosen,
 	item,
 	frame,
@@ -129,6 +130,7 @@ function ProjectPages({
 	project: Project;
 	/** Whether the signed-in person owns the project's workspace. */
 	isOwner: boolean;
+	viewer: boolean;
 	page: ProjectPage | null;
 	/** The outage to show in the history. */
 	item: string | null;
@@ -143,14 +145,22 @@ function ProjectPages({
 		location.hash = projectLink(project.id, "outages");
 	};
 	const isNew = state.overview?.visits === 0;
-	const page = chosen ?? (isNew ? "setup" : "outages");
+	const page =
+		viewer && chosen !== "usage" && chosen !== "history"
+			? "history"
+			: (chosen ?? (isNew ? "setup" : "outages"));
 	const online = state.sessions.length;
 	const settings = { projectId: project.id, overview: state.overview, onSaved: state.refresh };
 	const live = state.running.some((e) => e.status === "running");
 	return frame(
 		page,
 		<>
-			{live && <StopBar projectId={project.id} />}
+			{viewer && (
+				<p role="status" className="alert">
+					Read-only access
+				</p>
+			)}
+			{live && !viewer && <StopBar projectId={project.id} />}
 			{!state.connected && (
 				<div className="alert" role="status">
 					Reconnecting…
@@ -187,7 +197,7 @@ function ProjectPages({
 				)}
 				{page === "setup" && (
 					<SetupView project={project} online={online} isOwner={isOwner} onSaved={onChanged}>
-						<TokensForm projectId={project.id} />
+						{isOwner && <TokensForm projectId={project.id} />}
 						{state.overview && (
 							<>
 								<TrafficForm {...settings} />
@@ -250,25 +260,29 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 										{p.name}
 									</MenuLink>
 								))}
-								<MenuLink href={`#/new/${w.id}`}>
-									<svg
-										className="plus"
-										viewBox="0 0 16 16"
-										width="14"
-										height="14"
-										aria-hidden="true"
-									>
-										<path d="M8 3v10M3 8h10" />
-									</svg>
-									New project
-								</MenuLink>
+								{w.role !== "viewer" && (
+									<MenuLink href={`#/new/${w.id}`}>
+										<svg
+											className="plus"
+											viewBox="0 0 16 16"
+											width="14"
+											height="14"
+											aria-hidden="true"
+										>
+											<path d="M8 3v10M3 8h10" />
+										</svg>
+										New project
+									</MenuLink>
+								)}
 							</div>
 						))}
 					</Menu>
 				)}
 				<nav aria-label="Main">
 					{project &&
-						PROJECT_PAGES.map((p) => (
+						PROJECT_PAGES.filter(
+							(p) => workspace?.role !== "viewer" || p === "usage" || p === "history",
+						).map((p) => (
 							<NavLink
 								key={p}
 								icon={p}
@@ -360,12 +374,16 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 				key={project.id}
 				project={project}
 				isOwner={workspace?.role === "owner"}
+				viewer={workspace?.role === "viewer"}
 				page={route.at === "project" ? route.page : null}
 				item={(route.at === "project" && route.item) || null}
 				frame={frame}
 				onChanged={() => void reload()}
 			/>
 		);
+	}
+	if (workspace?.role === "viewer") {
+		return frame(null, <main>Ask an owner to create a project.</main>);
 	}
 	if (workspace) {
 		return frame(

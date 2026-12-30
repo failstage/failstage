@@ -347,10 +347,10 @@ export function parseLabel(value: unknown): string {
 	return required(value, 60, "Give the run a label.");
 }
 
-export function parseRole(value: unknown): "owner" | "member" {
+export function parseRole(value: unknown): "owner" | "member" | "viewer" {
 	const { role } = fields(value);
-	if (role !== "owner" && role !== "member") {
-		throw new InvalidInput("Choose owner or member.");
+	if (role !== "owner" && role !== "member" && role !== "viewer") {
+		throw new InvalidInput("Choose owner, member or viewer.");
 	}
 	return role;
 }
