@@ -49,7 +49,7 @@ const KINDS: Array<Option<CheckKind>> = [
 
 export function ChecksView(props: Props) {
 	const { overview } = props;
-	const { save, note } = useSave(props);
+	const { save, note, setError } = useSave(props);
 	const [route, setRoute] = useState("");
 	const [kind, setKind] = useState<CheckKind>("text");
 	const [value, setValue] = useState("");
@@ -59,6 +59,14 @@ export function ChecksView(props: Props) {
 	const { checks } = overview.settings;
 	async function add(event: FormEvent) {
 		event.preventDefault();
+		if (kind === "element" || kind === "enabled") {
+			try {
+				document.querySelector(value);
+			} catch {
+				setError("Use a valid CSS selector.");
+				return;
+			}
+		}
 		const check = { route: route.trim(), kind, value };
 		if (await save({ checks: [...checks, check] }, "Added.")) {
 			setValue("");

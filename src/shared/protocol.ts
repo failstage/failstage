@@ -81,6 +81,7 @@ export type TelemetryEvent =
 			check: string;
 			phase: "during" | "after";
 			ok: boolean;
+			invalid?: boolean;
 			exp: string | null;
 	  }
 	/** Someone did something that failed, and nothing on the page changed. */
@@ -99,6 +100,7 @@ export type TelemetryEvent =
 			ms: number;
 			trigger: "load" | "interaction";
 			faulted: boolean;
+			stage?: number;
 			exp: string | null;
 	  }
 	| { k: "error"; t: number; route: string; name: string; message: string; exp: string | null }
@@ -203,6 +205,9 @@ export interface RouteResult {
 	predicted: boolean;
 	verdict: "as-predicted" | "surprise" | "not-hit" | "untested";
 	faultedRequests: number;
+	hits?: Array<Target & { stage: number; count: number }>;
+	missingChecks?: Array<string>;
+	invalidChecks?: Array<string>;
 	retries: number;
 	errors: Array<string>;
 	/** Drop in visible text compared with before, 0 to 1. Null without a pair. */
@@ -230,6 +235,11 @@ export interface ExperimentResult {
 	score: number;
 	/** Share of the at-risk traffic that was actually exercised, 0 to 1. */
 	coverage: number;
+	visitedCoverage?: number;
+	unknownExposure?: boolean;
+	dropped?: number;
+	missedStages?: Array<number>;
+	baselineAt?: number | null;
 }
 
 /** Where an automated run came from. */
@@ -397,6 +407,7 @@ export interface StartExperiment {
 	sessionIds: Array<string>;
 	label: string | null;
 	context: RunContext | null;
+	baselineId?: string;
 	durationSec: number;
 	reload: boolean;
 }

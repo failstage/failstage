@@ -79,8 +79,10 @@ export function collectFindings(
 		const failed = endpoints.filter((e) => failure.targets.some((t) => matchesTarget(t, e)));
 		for (const endpoint of failed) {
 			// When several endpoints failed, a page only counts for those it calls.
-			const own = hit.filter(
-				({ route }) => failed.length === 1 || endpoint.routes.some((r) => r.route === route),
+			const own = hit.filter(({ route, hits }) =>
+				hits
+					? hits.some((h) => targetKey(h) === targetKey(endpoint))
+					: failed.length === 1 || endpoint.routes.some((r) => r.route === route),
 			);
 			const severity = worst(own.map((r) => r.severity));
 			if (!severity) {
@@ -95,7 +97,7 @@ export function collectFindings(
 				}
 			}
 			// One broken page proves a problem, but one good page doesn't prove the rest.
-			if (severity !== "resilient" || result.coverage >= MIN_COVERAGE) {
+			if (severity !== "resilient" || (result.coverage >= MIN_COVERAGE && !result.dropped)) {
 				findings.latest = { severity, at: startedAt, experimentId: id };
 			}
 			found.set(key, findings);

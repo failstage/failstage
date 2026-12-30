@@ -163,6 +163,9 @@ export function predict(input: {
 
 export interface Observation {
 	visited: boolean;
+	hits?: RouteResult["hits"];
+	missingChecks?: Array<string>;
+	invalidChecks?: Array<string>;
 	faultedRequests: number;
 	/** Largest number of times one endpoint was requested again in a visit. */
 	retries: number;
@@ -195,6 +198,8 @@ export function classify(o: Observation): {
 	recovered: boolean | null;
 } {
 	const during = o.checks.filter((c) => c.phase === "during");
+	const incomplete = Boolean(o.missingChecks?.length || o.invalidChecks?.length);
+	const automatic = incomplete || during.length === 0;
 	const recovered = o.faultedRequests > 0 ? hasRecovered(o) : null;
 	const contentLoss =
 		o.textBefore !== null && o.textDuring !== null && o.textBefore > 0
@@ -205,11 +210,11 @@ export function classify(o: Observation): {
 		severity = o.visited ? "unaffected" : "untested";
 	} else if (during.some((c) => !c.ok)) {
 		severity = "broken";
-	} else if (during.length === 0 && (o.errors.length > 0 || (contentLoss ?? 0) >= 0.5)) {
+	} else if (automatic && (o.errors.length > 0 || (contentLoss ?? 0) >= 0.5)) {
 		severity = "broken";
 	} else if (
 		// The team's own checks say what matters, so lost text no longer does.
-		(during.length === 0 && (contentLoss ?? 0) >= 0.15) ||
+		(automatic && (contentLoss ?? 0) >= 0.15) ||
 		o.errors.length > 0 ||
 		o.silent ||
 		recovered === false ||
@@ -220,7 +225,7 @@ export function classify(o: Observation): {
 	) {
 		severity = "degraded";
 	} else {
-		severity = "resilient";
+		severity = incomplete ? "untested" : "resilient";
 	}
 	return { severity, contentLoss, recovered };
 }
@@ -256,6 +261,9 @@ export function verify(
 			predicted,
 			verdict,
 			faultedRequests: o?.faultedRequests ?? 0,
+			hits: o?.hits ?? [],
+			missingChecks: o?.missingChecks ?? [],
+			invalidChecks: o?.invalidChecks ?? [],
 			retries: o?.retries ?? 0,
 			errors: o?.errors ?? [],
 			contentLoss,
@@ -278,6 +286,7 @@ export function verify(
 	let score = 0;
 	let atRisk = 0;
 	let tested = 0;
+	let visited = 0;
 	for (const { route, traffic, exposure } of prediction.routes) {
 		const severity = severities.get(route) ?? "unaffected";
 		// A route that was hit without being predicted has a stale exposure.
@@ -286,7 +295,11 @@ export function verify(
 		score += weight * (severity === "untested" ? 0 : WEIGHT[severity]);
 		if (exposure >= EXPOSURE_THRESHOLD) {
 			atRisk += weight;
-			if (severity !== "untested") {
+			const observation = observations.get(route);
+			if (observation?.visited) {
+				visited += weight;
+			}
+			if (observation?.faultedRequests && severity !== "untested") {
 				tested += weight;
 			}
 		}
@@ -296,7 +309,20 @@ export function verify(
 		const { steps } = journey;
 		const outcomes = steps.map((step) => severities.get(step) ?? "unaffected");
 		const brokenAt = outcomes.indexOf("broken");
-		const outcome = order.find((s) => s !== "unaffected" && outcomes.includes(s));
+		const missing = steps.some(
+			(step) =>
+				(predictions.get(step)?.exposure ?? 0) >= EXPOSURE_THRESHOLD &&
+				!observations.get(step)?.faultedRequests,
+		);
+		const outcome = outcomes.includes("broken")
+			? "broken"
+			: outcomes.includes("degraded")
+				? "degraded"
+				: missing || outcomes.includes("untested")
+					? "untested"
+					: outcomes.includes("resilient")
+						? "resilient"
+						: "unaffected";
 		return {
 			...journey,
 			outcome: outcome ?? "unaffected",
@@ -307,6 +333,8 @@ export function verify(
 		routes,
 		journeys,
 		score: Math.round(score * 100),
-		coverage: atRisk === 0 ? 1 : tested / atRisk,
+		coverage: atRisk === 0 ? 0 : tested / atRisk,
+		unknownExposure: atRisk === 0,
+		visitedCoverage: atRisk === 0 ? 0 : visited / atRisk,
 	};
 }

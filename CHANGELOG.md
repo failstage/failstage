@@ -2,6 +2,12 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.3.0
+
+- Separate visit coverage from actual route, endpoint and stage hits. Report missing checks and incomplete journeys.
+- Isolate CI baseline pictures by run, clean orphaned snapshots and index baseline lookups.
+- Scope Playwright initialization to staging origins, remove tokens from child environments and report inconclusive results.
+
 ## 0.2.1
 
 - Updated Vite+ to 1.12.0 and its matching core.

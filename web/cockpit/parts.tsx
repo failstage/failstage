@@ -25,7 +25,7 @@ const STATUS: Record<Severity, { label: string; color: string; path: string }> =
 	degraded: { label: "Degraded", color: "var(--warning)", path: "M8 2.5v7M8 12.2v1.3" },
 	resilient: { label: "Resilient", color: "var(--good)", path: "M3 8.5l3.5 3.5L13 4.5" },
 	unaffected: { label: "Unaffected", color: "var(--ink-2)", path: "M3 8h10" },
-	untested: { label: "Not visited yet", color: "var(--ink-2)", path: "M8 7.9v.2" },
+	untested: { label: "Inconclusive", color: "var(--ink-2)", path: "M8 7.9v.2" },
 };
 
 export function Status({ severity }: { severity: Severity }) {
@@ -171,7 +171,7 @@ const VERDICT: Record<RouteResult["verdict"], string> = {
 	"as-predicted": "As predicted",
 	surprise: "Surprise: not predicted",
 	"not-hit": "Predicted, but not hit",
-	untested: "Open this page to test it",
+	untested: "Evidence incomplete",
 };
 
 /** What went wrong on a page, and a ready-made issue about it. */
@@ -251,9 +251,20 @@ export function Results({
 					<div className="muted">Predicted</div>
 				</div>
 				<p className="muted" style={{ flex: 1, minWidth: 220 }}>
-					{result.coverage < 1
-						? `${percent(result.coverage)} of the traffic at risk has been tested. The observed number can rise until every affected page is visited.`
-						: "Every page at risk was visited."}
+					{result.unknownExposure
+						? "No exposure estimate yet."
+						: result.coverage < 1
+							? `${percent(result.coverage)} of the traffic at risk has been tested. The observed number can rise until every affected page is visited.`
+							: "Faults reached every page at risk."}
+					{result.visitedCoverage !== undefined &&
+						!result.unknownExposure &&
+						" Visited " + percent(result.visitedCoverage) + "."}
+					{result.baselineAt &&
+						" Baseline from " + new Date(result.baselineAt).toLocaleString() + "."}
+					{result.dropped ? " Events dropped during this run. Repeat it." : null}
+					{result.missedStages?.length
+						? " No hit at " + result.missedStages.join(", ") + " s."
+						: null}
 				</p>
 			</div>
 			{result.routes.length > 0 && (
@@ -279,7 +290,31 @@ export function Results({
 									<td>
 										<Status severity={r.severity} />
 									</td>
-									<td>{VERDICT[r.verdict]}</td>
+									<td>
+										{VERDICT[r.verdict]}{" "}
+										{percent(prediction.routes.find((p) => p.route === r.route)?.exposure ?? 0)}
+										<details>
+											<summary>Evidence</summary>
+											{r.hasBefore ? "Baseline available" : "No baseline"}
+											{r.hits?.map((h) => (
+												<div key={JSON.stringify(h)}>
+													{h.count} × {h.method} {h.origin}
+													{h.path} · stage at {h.stage}s
+												</div>
+											))}
+											{r.missingChecks?.map((c) => (
+												<div key={c}>Missing check · {c}</div>
+											))}
+											{r.invalidChecks?.map((c) => (
+												<div key={c}>Invalid check · {c}</div>
+											))}
+											{r.checks?.map((c) => (
+												<div key={c.label}>
+													{c.ok ? "Pass" : "Fail"} · {c.label}
+												</div>
+											))}
+										</details>
+									</td>
 									<td className="num">{r.faultedRequests}</td>
 									<td className="num">{r.contentLoss === null ? "–" : percent(r.contentLoss)}</td>
 									<td className="num">

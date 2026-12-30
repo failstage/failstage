@@ -12,6 +12,7 @@ export const RUN_VARIABLE = "FAILSTAGE_RUN";
 
 export interface Run {
 	label: string;
+	origins?: Array<string>;
 	faults: Array<HeldFault>;
 	/** Records how pages look without an outage. */
 	baseline: boolean;
@@ -28,14 +29,17 @@ export async function joinOutage(
 	}
 	const run = JSON.parse(variable) as Run;
 	const sessionId = crypto.randomUUID();
-	if (baseURL) {
+	if (baseURL && (!run.origins || run.origins.includes(new URL(baseURL).origin))) {
 		// The first page is rendered before the script can set this cookie.
 		const value = encodeSession({ s: sessionId, f: run.faults });
 		await context.addCookies([{ name: SERVER_COOKIE, value, url: baseURL, sameSite: "Lax" }]);
 	}
 	// Faults are in place before the page's first request, not once it has connected.
 	await context.addInitScript(
-		({ label, faults, baseline, id }) => {
+		({ label, faults, baseline, id, origins }) => {
+			if (window !== window.top || !origins.includes(location.origin)) {
+				return;
+			}
 			try {
 				if (sessionStorage.getItem("failstage:label")) {
 					return;
@@ -52,7 +56,7 @@ export async function joinOutage(
 				// Pages such as about:blank have no storage.
 			}
 		},
-		{ ...run, id: sessionId },
+		{ ...run, id: sessionId, origins: run.origins ?? (baseURL ? [new URL(baseURL).origin] : []) },
 	);
 	return async () => {
 		await Promise.all(

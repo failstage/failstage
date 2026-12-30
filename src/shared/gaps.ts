@@ -50,6 +50,12 @@ export function findGaps(
 					: [];
 			}),
 		)
+		.flatMap((gap) =>
+			Array.from({ length: Math.ceil(gap.targets.length / 100) }, (_, i) => ({
+				...gap,
+				targets: gap.targets.slice(i * 100, i * 100 + 100),
+			})),
+		)
 		.sort(
 			(a, b) =>
 				Number(a.tried) - Number(b.tried) ||

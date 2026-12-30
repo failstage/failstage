@@ -39,7 +39,7 @@ sweep  Finds failures that nobody has tried, and runs your tests during those
   --limit <number>   For sweep: how many failures to try (default: 5)
   --fault <type>     For sweep: only this kind of failure. Can be repeated
   --service <origin> For sweep: only this service. Can be repeated
-  --no-baseline      Skip the first run, and use what was recorded earlier
+  --no-baseline      Skip baseline capture and comparisons
 
 Environment
   FAILSTAGE_TOKEN    An access token, created under Setup
@@ -90,11 +90,15 @@ function git(...args: Array<string>): string {
 function runTests(command: Array<string>, run: Run): Promise<boolean> {
 	const [program = "", ...args] = command;
 	return new Promise((resolve, reject) => {
+		const childEnv = { ...env };
+		for (const key of ["FAILSTAGE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"]) {
+			delete childEnv[key];
+		}
 		const child = spawn(program, args, {
 			stdio: "inherit",
 			// npx is a script on Windows, which only a shell can start.
 			shell: process.platform === "win32",
-			env: { ...env, FAILSTAGE_RUN: JSON.stringify(run) },
+			env: { ...childEnv, FAILSTAGE_RUN: JSON.stringify(run) },
 		});
 		child.on("error", reject);
 		child.on("exit", (code) => resolve(code === 0));
@@ -124,6 +128,8 @@ interface Settings {
 	branch: string;
 	commit: string;
 	base: string;
+	baselineId: string | undefined;
+	origins: Array<string>;
 }
 
 async function runScenario(scenario: Scenario, settings: Settings): Promise<Verdict> {
@@ -135,6 +141,7 @@ async function runScenario(scenario: Scenario, settings: Settings): Promise<Verd
 	const started = await client.call<Experiment>("/experiments", "POST", {
 		name: scenario.name,
 		failures: scenario.failures,
+		baselineId: settings.baselineId,
 		label,
 		durationSec: timeout,
 		reload: false,
@@ -157,7 +164,8 @@ async function runScenario(scenario: Scenario, settings: Settings): Promise<Verd
 		passed = await runTests([...command, ...scenario.args], {
 			label,
 			baseline: false,
-			faults: scenario.failures.map((failure) => ({
+			origins: settings.origins,
+			faults: started.failures.map((failure) => ({
 				...failure,
 				...windowOf(failure, since, until),
 				experimentId: started.id,
@@ -170,6 +178,7 @@ async function runScenario(scenario: Scenario, settings: Settings): Promise<Verd
 	}
 	const verdict = judge(scenario, await finalResult(client, started.id), previous, passed);
 	if (Date.now() > until) {
+		verdict.inconclusive = verdict.inconclusive || !verdict.problems.length;
 		verdict.problems.push(
 			`The tests took longer than the outage, which ends after ${timeout} seconds. Raise "timeout".`,
 		);
@@ -331,9 +340,16 @@ async function main(): Promise<void> {
 	const client = new Client(server, token);
 	const project = await client.call<Project>("");
 
+	let baselineId: string | undefined;
 	if (values.baseline) {
 		console.log("\nfailstage: running the tests without an outage");
-		const run = { label: `ci-${crypto.randomUUID()}`, faults: [], baseline: true };
+		const run = {
+			origins: project.origins,
+			label: `ci-${crypto.randomUUID()}`,
+			faults: [],
+			baseline: true,
+		};
+		baselineId = run.label;
 		await client.call("/baseline", "POST", { label: run.label });
 		if (!(await runTests(config.command, run))) {
 			fatal("the tests fail even without an outage. Fix them first.");
@@ -342,6 +358,8 @@ async function main(): Promise<void> {
 	const settings: Settings = {
 		client,
 		command: config.command,
+		baselineId,
+		origins: project.origins,
 		timeout: config.timeout,
 		branch: env["GITHUB_HEAD_REF"] || env["GITHUB_REF_NAME"] || git("branch", "--show-current"),
 		commit: env["GITHUB_SHA"] || git("rev-parse", "HEAD"),
@@ -378,7 +396,13 @@ async function main(): Promise<void> {
 	if (values.comment) {
 		await comment(markdown);
 	}
-	process.exitCode = !isSweep && verdicts.some((v) => v.problems.length > 0) ? 1 : 0;
+	process.exitCode = isSweep
+		? 0
+		: verdicts.some((v) => v.problems.length && !v.inconclusive)
+			? 1
+			: verdicts.some((v) => v.inconclusive)
+				? 3
+				: 0;
 }
 
 main().catch((error: unknown) => {

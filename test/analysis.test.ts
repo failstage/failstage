@@ -205,3 +205,42 @@ describe("choosing what to test", () => {
 		]);
 	});
 });
+
+it("counts actual fault exposure separately from visits", () => {
+	const visits = new Map([
+		["/checkout", 90],
+		["/cart", 10],
+	] as const);
+	const prediction = predict({
+		visits,
+		exposed: visits,
+		known: new Map(),
+		journeys: [{ name: "Buy", steps: ["/cart", "/checkout"], sessions: 0 }],
+	});
+	const hit = { ...observation, hasBefore: true, hasDuring: true };
+	const result = verify(
+		prediction,
+		new Map([
+			["/cart", hit],
+			["/checkout", { ...hit, faultedRequests: 0 }],
+		]),
+	);
+	expect(result).toMatchObject({
+		coverage: 0.1,
+		visitedCoverage: 1,
+		journeys: [{ outcome: "untested" }],
+	});
+	expect(verify({ ...prediction, routes: [] }, new Map())).toMatchObject({
+		coverage: 0,
+		unknownExposure: true,
+	});
+	expect(classify({ ...observation, missingChecks: ["Pay"] }).severity).toBe("untested");
+	expect(
+		classify({
+			...observation,
+			textDuring: 0,
+			invalidChecks: ["Pay"],
+			checks: [{ phase: "during", label: "Other", ok: true }],
+		}).severity,
+	).toBe("broken");
+});

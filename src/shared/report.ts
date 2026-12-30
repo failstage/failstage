@@ -49,7 +49,7 @@ export const SEVERITY_NAMES: Record<RouteResult["severity"], string> = {
 	degraded: "Degraded",
 	resilient: "Resilient",
 	unaffected: "Unaffected",
-	untested: "Not visited",
+	untested: "Inconclusive",
 };
 
 /** What was seen on a page, in words. */
