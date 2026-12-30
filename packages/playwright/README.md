@@ -107,6 +107,12 @@ A sweep explores, so broken pages don't fail the build. Add a scenario for what 
 | `pages`               | The worst outcome allowed for each page: `resilient` or `degraded`                         |
 | `timeout` (top level) | Time limit of each outage in seconds, 900 by default. It must be longer than your test run |
 
+## Reading the evidence
+
+Each run uses its own baseline. Use `--no-baseline` to skip pictures from before the outage. Use `minCoverage` (0 to 1) to require a share of at-risk traffic to experience a fault. Pages in `pages` must receive a fault by default. Set `requireHits` to false to accept a visit without a fault. A missed stage, missing check, dropped events or a fall in coverage can make a run inconclusive (exit 3). Confirmed failures exit 1 and configuration errors exit 2.
+
+Only top-level pages on the project's allowed origins receive the plan. Run this in trusted jobs. The CLI omits FAILSTAGE_TOKEN, GITHUB_TOKEN and GH_TOKEN from child processes.
+
 ## GitHub Actions
 
 ```yaml

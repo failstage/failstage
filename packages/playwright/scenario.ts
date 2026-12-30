@@ -35,6 +35,8 @@ export interface Scenario {
 	/** The worst outcome allowed on each page. */
 	pages: Record<string, Outcome>;
 	maxScore: number | null;
+	requireHits?: boolean;
+	minCoverage?: number;
 }
 
 export interface Config {
@@ -157,7 +159,7 @@ function parseScenario(value: unknown, index: number): Scenario {
 	if (typeof name !== "string" || !name.trim()) {
 		throw new ConfigError(`Scenario ${index + 1} needs a name.`);
 	}
-	const settings = ["name", "args", "mustPass", "pages", "maxScore"];
+	const settings = ["name", "args", "mustPass", "pages", "maxScore", "requireHits", "minCoverage"];
 	const failure = ["targets", "fault", "stages"];
 	onlyKnown(f, [...settings, ...failure, "failures"], name);
 	const failures = Array.isArray(f["failures"])
@@ -174,6 +176,35 @@ function parseScenario(value: unknown, index: number): Scenario {
 		}
 		pages[route] = outcome;
 	}
+	const minCoverage = f["minCoverage"] ?? 0;
+	if (typeof minCoverage !== "number" || minCoverage < 0 || minCoverage > 1) {
+		throw new ConfigError("minCoverage must be between 0 and 1.");
+	}
+	if (f["requireHits"] !== undefined && typeof f["requireHits"] !== "boolean") {
+		throw new ConfigError("requireHits must be true or false.");
+	}
+	if (
+		failures.length === 0 ||
+		failures.length > 20 ||
+		failures.some(
+			(f) =>
+				f.targets.length > 100 ||
+				f.targets.some(
+					(t) => t.path.length > 300 || t.origin.length > 300 || t.method.length > 10,
+				) ||
+				!Number.isInteger(f.fault.status) ||
+				f.fault.status < 400 ||
+				f.fault.status > 599 ||
+				f.fault.latencyMs < 0 ||
+				f.fault.latencyMs > 60_000 ||
+				f.fault.probability < 0.01 ||
+				f.fault.probability > 1,
+		)
+	) {
+		throw new ConfigError(
+			"Use 1–20 failures, up to 100 targets each, status 400–599, latency 0–60000 ms and probability 0.01–1.",
+		);
+	}
 	const maxScore = f["maxScore"] ?? null;
 	if (maxScore !== null && typeof maxScore !== "number") {
 		throw new ConfigError(`${name}: maxScore must be a number.`);
@@ -184,6 +215,8 @@ function parseScenario(value: unknown, index: number): Scenario {
 		args: strings(f["args"] ?? [], `${name}: args`),
 		mustPass: f["mustPass"] === true,
 		pages,
+		requireHits: f["requireHits"] !== false,
+		minCoverage,
 		maxScore,
 	};
 }
@@ -230,6 +263,7 @@ export interface Verdict {
 	scenario: Scenario;
 	experiment: Experiment;
 	problems: Array<string>;
+	inconclusive?: boolean;
 }
 
 export function judge(
@@ -241,15 +275,45 @@ export function judge(
 ): Verdict {
 	const problems: Array<string> = [];
 	const routes = new Map((experiment.result?.routes ?? []).map((r) => [r.route, r]));
+	const gaps: Array<string> = [];
+	const result = experiment.result;
+	if (result?.dropped) {
+		gaps.push("The project dropped events during the outage. Repeat with capacity available.");
+	}
+	if (result?.missedStages?.length) {
+		gaps.push(
+			"No fault reached stages starting at " + result.missedStages.join(", ") + " seconds.",
+		);
+	}
+	if ((result?.coverage ?? 0) < (scenario.minCoverage ?? 0)) {
+		gaps.push("Insufficient fault coverage.");
+	}
+	if (
+		previous?.result &&
+		result &&
+		previous.result.coverage > result.coverage &&
+		previous.result.visitedCoverage !== undefined
+	) {
+		gaps.push(
+			"Fault coverage fell from " +
+				percent(previous.result.coverage) +
+				" to " +
+				percent(result.coverage) +
+				".",
+		);
+	}
+	for (const r of routes.values()) {
+		if (r.invalidChecks?.length || r.missingChecks?.length) {
+			gaps.push(code(r.route) + " has invalid or missing checks.");
+		}
+	}
 	const isHit = [...routes.values()].some((r) => r.faultedRequests > 0);
 	if (experiment.sessionIds.length === 0) {
-		problems.push(
+		gaps.push(
 			"No page connected to Failstage. Check the script tag, the project's allowed origins, and that your tests import `test` from @failstage/playwright.",
 		);
 	} else if (!isHit) {
-		problems.push(
-			"No request was affected, so nothing was tested. Check the targets and the tests.",
-		);
+		gaps.push("No request was affected, so nothing was tested. Check the targets and the tests.");
 	}
 	if (scenario.mustPass && !testsPassed) {
 		problems.push("Tests failed during the outage.");
@@ -257,7 +321,9 @@ export function judge(
 	for (const [route, allowed] of Object.entries(scenario.pages)) {
 		const severity = routes.get(route)?.severity ?? "untested";
 		if (severity === "untested") {
-			problems.push(`${code(route)} wasn't visited, so it can't be judged.`);
+			gaps.push(`${code(route)} wasn't visited, so it can't be judged.`);
+		} else if (scenario.requireHits && !routes.get(route)?.faultedRequests) {
+			gaps.push(code(route) + " was visited without a fault.");
 		} else if (RANK[severity] > RANK[allowed]) {
 			problems.push(`${code(route)} is ${severity}, and may be ${allowed} at worst.`);
 		}
@@ -281,7 +347,11 @@ export function judge(
 			);
 		}
 	}
-	return { scenario, experiment, problems };
+	const inconclusive = problems.length === 0 && gaps.length > 0;
+	if (gaps.length) {
+		problems.push(...gaps);
+	}
+	return { scenario, experiment, problems, inconclusive };
 }
 
 /** One scenario for each gap in what is known about the project. */
@@ -315,12 +385,12 @@ export function toMarkdown(
 		failed === 0
 			? "All outage scenarios passed"
 			: `${failed} of ${verdicts.length} scenarios failed`;
-	const sections = verdicts.map(({ scenario, experiment, problems }) => {
+	const sections = verdicts.map(({ scenario, experiment, problems, inconclusive }) => {
 		const { result } = experiment;
 		const hit = (result?.routes ?? []).filter((r) => r.faultedRequests > 0);
 		const fixes = [...new Set(hit.flatMap((r) => likelyFixes(r, experiment.failures)))];
 		const lines = [
-			`### ${problems.length > 0 ? "❌" : "✅"} ${scenario.name}`,
+			`### ${inconclusive ? "⚠️ Inconclusive" : problems.length > 0 ? "❌" : "✅"} ${scenario.name}`,
 			`${describeFailures(experiment.failures)}. Blast radius ${result?.score ?? 0} of 100, with ${percent(result?.coverage ?? 0)} of the traffic at risk tested. [Before and during pictures](${linkTo(experiment)})`,
 		];
 		if (problems.length > 0) {

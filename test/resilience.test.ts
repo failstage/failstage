@@ -258,3 +258,12 @@ describe("outages in stages", () => {
 		expect(() => parse(stages, more)).toThrow();
 	});
 });
+
+it("never credits another endpoint on the same page for a hit", () => {
+	const other = endpoint(SHOP, "/other", ["/product"]);
+	const run = outage([{ targets: [reviews, other], fault: down }], { "/product": "resilient" });
+	run.result!.routes[0].hits = [{ ...reviews, count: 1, stage: 0 }];
+	const findings = collectFindings([reviews, other], [run]);
+	expect(findings.of(reviews, "down")?.latest?.severity).toBe("resilient");
+	expect(findings.of(other, "down")).toBeUndefined();
+});

@@ -149,3 +149,39 @@ describe("text and pictures from web pages", () => {
 		expect(code("a` @everyone [x](y)\n\u001B[2J")).toBe("`a' @everyone [x](y)  [2J`");
 	});
 });
+
+it("isolates concurrent baseline runs and removes orphaned pictures", async () => {
+	const room = exports.ProjectRoom.getByName("baseline-isolation");
+	await runInDurableObject(room, (_, state) => {
+		const sql = state.storage.sql;
+		for (const run of ["one", "two"]) {
+			sql.exec("INSERT INTO baselines VALUES (?, '/cart', ?,50,1,1,1,?)", run, run, Date.now());
+		}
+		sql.exec("INSERT INTO snapshots VALUES ('gone','/cart','before','demo',1,1,1,1)");
+	});
+	for (const baselineId of ["one", "two", "empty"]) {
+		const exp = await room.start({
+			name: "Test",
+			baselineId,
+			label: "test-" + baselineId,
+			sessionIds: [],
+			context: null,
+			durationSec: 60,
+			reload: false,
+			failures: [
+				{
+					targets: [{ origin: SITE, path: "/cart", method: "GET" }],
+					fault: { type: "down", status: 503, latencyMs: 1, probability: 1 },
+				},
+			],
+		});
+		if ("error" in exp) {
+			throw new Error(exp.error);
+		}
+		expect((await room.snapshot(exp.id, "/cart", "before"))?.html).toBe(
+			baselineId === "empty" ? undefined : baselineId,
+		);
+	}
+	await runInDurableObject(room, (instance) => instance.alarm());
+	expect(await room.snapshot("gone", "/cart", "before")).toBeNull();
+});

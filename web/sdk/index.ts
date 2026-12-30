@@ -170,8 +170,17 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 	function runChecks(route: string, phase: "during" | "after", exp: string): void {
 		for (const check of checks) {
 			const ok = check.route === route ? holds(check) : null;
-			if (ok !== null) {
-				connection.queue({ k: "check", t: now(), route, check: check.id, phase, ok, exp });
+			if (check.route === route) {
+				connection.queue({
+					k: "check",
+					t: now(),
+					route,
+					check: check.id,
+					phase,
+					ok: ok === true,
+					invalid: ok === null,
+					exp,
+				});
 			}
 		}
 	}
@@ -428,6 +437,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 				ms: Math.round(performance.now() - startedAt),
 				trigger: "load",
 				faulted: chosen !== null,
+				stage: chosen?.stage ?? 0,
 				exp: chosen?.experimentId ?? faults.experimentId,
 			});
 		},
@@ -450,6 +460,7 @@ function start(script: HTMLScriptElement): FailstageHandle | null {
 					ms: Math.round(performance.now() - startedAt),
 					trigger,
 					faulted: chosen !== null,
+					stage: chosen?.stage ?? 0,
 					exp,
 				});
 			reportVisit(of);

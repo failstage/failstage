@@ -46,7 +46,10 @@ function list(value: unknown, max: number): Array<unknown> {
 	if (!Array.isArray(value)) {
 		throw new InvalidInput("Expected a list.");
 	}
-	return value.slice(0, max);
+	if (value.length > max) {
+		throw new InvalidInput(`Choose at most ${max} entries.`);
+	}
+	return value;
 }
 
 function target(value: unknown): Target {
@@ -93,6 +96,7 @@ function event(value: unknown, now: number): TelemetryEvent {
 				ms: number(f["ms"], 0, 3_600_000),
 				trigger: f["trigger"] === "interaction" ? "interaction" : "load",
 				faulted: f["faulted"] === true,
+				stage: number(f["stage"] ?? 0, 0, 1800),
 			};
 		case "error":
 			return { k: "error", t, route, exp, name: text(f["name"], 60), message: text(f["message"]) };
@@ -123,6 +127,7 @@ function event(value: unknown, now: number): TelemetryEvent {
 				check: text(f["check"], 40),
 				phase: f["phase"] === "after" ? "after" : "during",
 				ok: f["ok"] === true,
+				invalid: f["invalid"] === true,
 			};
 		case "silent":
 			return { k: "silent", t, route, exp };
@@ -372,6 +377,7 @@ export function parseStart(value: unknown): StartExperiment {
 		sessionIds,
 		label,
 		context: runContext(f["context"]),
+		...(f["baselineId"] ? { baselineId: parseLabel(f["baselineId"]) } : null),
 		durationSec,
 		reload: f["reload"] === true,
 	};

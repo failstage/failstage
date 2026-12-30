@@ -112,3 +112,23 @@ describe("pasted traffic", () => {
 		});
 	});
 });
+
+it("treats a visit without the required fault as inconclusive", () => {
+	const current = outcome("resilient");
+	current.result!.routes.push({
+		...current.result!.routes[0],
+		route: "/cart",
+		severity: "unaffected",
+		faultedRequests: 0,
+	});
+	expect(judge(parse({ pages: { "/cart": "resilient" } }), current, null, true).inconclusive).toBe(
+		true,
+	);
+	expect(
+		judge(parse({ pages: { "/cart": "resilient" }, requireHits: false }), current, null, true)
+			.problems,
+	).toEqual([]);
+	const targets = Array.from({ length: 100 }, (_, i) => "GET " + API + "/" + i);
+	expect(parse({ targets }).failures[0].targets).toHaveLength(100);
+	expect(() => parse({ targets: [...targets, targets[0]] })).toThrow(ConfigError);
+});
