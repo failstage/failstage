@@ -33,6 +33,7 @@ export default defineConfig(({ mode }) => ({
 		env: {
 			/** Signs the administrator in. At least 16 characters. */
 			ADMIN_TOKEN: bindings.secret(),
+			PUBLIC_ORIGIN: bindings.text(domain ? "https://" + domain : ""),
 			/** The sample shop is available only while developing. */
 			DEMO: bindings.text(mode === "development" || mode === "test" ? "on" : "off"),
 			...(emailFrom

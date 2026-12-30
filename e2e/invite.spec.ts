@@ -55,7 +55,12 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 	await expect(customer.getByRole("link", { name: "Admin" })).toHaveCount(0);
 	await customer.getByRole("link", { name: "Team" }).click();
 	await expect(customer.getByText("People in Sam's shop")).toBeVisible();
-	await expect(customer.getByRole("row").filter({ hasText: email })).toContainText("Owner");
+	await expect(
+		customer
+			.getByRole("region", { name: "Team members" })
+			.getByRole("row")
+			.filter({ hasText: email }),
+	).toContainText("Owner");
 	if (shots) {
 		await customer.screenshot({ path: `${shots}/7-team.png`, animations: "disabled" });
 	}
@@ -74,7 +79,10 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 		await mate.screenshot({ path: `${shots}/9-member.png`, fullPage: true });
 	}
 	await customer.reload();
-	const mateRow = customer.getByRole("row").filter({ hasText: `mate-${email}` });
+	const mateRow = customer
+		.getByRole("region", { name: "Team members" })
+		.getByRole("row")
+		.filter({ hasText: `mate-${email}` });
 	await expect(mateRow).toContainText("Member");
 	if (shots) {
 		await customer.screenshot({ path: `${shots}/9-team.png` });

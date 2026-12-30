@@ -185,3 +185,33 @@ it("isolates concurrent baseline runs and removes orphaned pictures", async () =
 	await runInDurableObject(room, (instance) => instance.alarm());
 	expect(await room.snapshot("gone", "/cart", "before")).toBeNull();
 });
+
+it("revokes existing streams when tokens rotate or origins change", async () => {
+	const project = await newProject("Live access");
+	const path = "/api/projects/" + project.id;
+	const first = await (
+		await request(path + "/tokens", "POST", { name: "CI", days: 1 })
+	).json<{ id: string; token: string; expiresAt: number }>();
+	expect(first.expiresAt).toBeGreaterThan(Date.now());
+	const headers = { authorization: "Bearer " + first.token, upgrade: "websocket" };
+	const live = (await request(path + "/live", "GET", undefined, headers)).webSocket!;
+	const closed = (socket: WebSocket) =>
+		new Promise<number>((resolve) => {
+			socket.addEventListener("close", (e) => resolve(e.code));
+			socket.accept();
+		});
+	const ended = closed(live);
+	expect((await request(path + "/tokens", "POST", { name: "CI", rotate: first.id })).status).toBe(
+		201,
+	);
+	expect(await ended).toBe(4001);
+	expect((await request(path + "/live", "GET", undefined, headers)).status).toBe(401);
+	const connect = () =>
+		exports.default.fetch(BASE + "/connect?key=" + project.key, {
+			headers: { origin: SITE, upgrade: "websocket" },
+		});
+	const sdk = closed((await connect()).webSocket!);
+	await request(path, "PUT", { name: "Moved", origins: ["https://next.test"] });
+	expect(await sdk).toBe(4001);
+	expect((await connect()).status).toBe(403);
+});

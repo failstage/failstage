@@ -258,6 +258,7 @@ export function RepositoryForm(props: Props) {
 }
 
 export function TokensForm({ projectId }: { projectId: string }) {
+	const [days, setDays] = useState(90);
 	const [tokens, setTokens] = useState<Array<ApiToken>>([]);
 	const [name, setName] = useState("");
 	const [created, setCreated] = useState("");
@@ -273,12 +274,15 @@ export function TokensForm({ projectId }: { projectId: string }) {
 			current = false;
 		};
 	}, [path]);
-	async function create(event: FormEvent) {
-		event.preventDefault();
+	async function create(rotate?: ApiToken) {
 		setError("");
 		try {
-			const { token, ...rest } = await call<ApiToken & { token: string }>(path, "POST", { name });
-			setTokens([...tokens, rest]);
+			const { token, ...rest } = await call<ApiToken & { token: string }>(path, "POST", {
+				name: rotate?.name ?? name,
+				days,
+				rotate: rotate?.id,
+			});
+			setTokens([...tokens.filter((t) => t.id !== rotate?.id), rest]);
 			setCreated(token);
 			setName("");
 		} catch (error_) {
@@ -295,7 +299,13 @@ export function TokensForm({ projectId }: { projectId: string }) {
 		}
 	}
 	return (
-		<form className="panel" onSubmit={create}>
+		<form
+			className="panel"
+			onSubmit={(e) => {
+				e.preventDefault();
+				void create();
+			}}
+		>
 			<h2>Access tokens for CI</h2>
 			<p className="muted">
 				A token can start outages in this project and read its results. Keep it in your CI
@@ -315,6 +325,21 @@ export function TokensForm({ projectId }: { projectId: string }) {
 			{tokens.map((t) => (
 				<div key={t.id} className="row">
 					<strong>{t.name}</strong>
+					<small>
+						{t.expiresAt ? "Expires " + new Date(t.expiresAt).toLocaleDateString() : "No expiry"} ·{" "}
+						{t.id.slice(0, 8)}
+					</small>
+					<ConfirmButton
+						className="link"
+						title={"Rotate " + t.name + "?"}
+						text={
+							"The old token stops working immediately. The replacement lasts " + days + " days."
+						}
+						action="Rotate token"
+						onConfirm={() => void create(t)}
+					>
+						Rotate
+					</ConfirmButton>
 					<span className="muted">
 						{t.usedAt === null
 							? "Never used"
@@ -341,6 +366,18 @@ export function TokensForm({ projectId }: { projectId: string }) {
 				/>
 			</label>
 			<div className="row">
+				<label>
+					Valid for{" "}
+					<input
+						aria-label="Token lifetime in days"
+						type="number"
+						min={1}
+						max={365}
+						value={days}
+						onChange={(e) => setDays(Number(e.target.value))}
+					/>{" "}
+					days
+				</label>
 				<button type="submit">Create token</button>
 				{error && (
 					<span className="error" role="alert">

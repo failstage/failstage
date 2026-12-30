@@ -51,6 +51,7 @@ interface WorkspaceRow extends Row {
 }
 
 interface InviteRow extends Row {
+	viewer: number;
 	id: string;
 	email: string;
 	workspace_id: string | null;
@@ -76,6 +77,26 @@ function toLimits(row: WorkspaceRow): Limits {
 export class Registry extends DurableObject<Env> {
 	private readonly sql: SqlStorage;
 	/** Only in memory, so that addresses are never stored. */
+	private readonly ingestion = new Map<string, { until: number; count: number }>();
+	allowIngestion(address: string): boolean {
+		const now = Date.now();
+		const old = this.ingestion.get(address);
+		if (old && old.until > now) {
+			return ++old.count <= 1200;
+		}
+		if (this.ingestion.size >= 5000) {
+			for (const [key, value] of this.ingestion) {
+				if (value.until <= now) {
+					this.ingestion.delete(key);
+				}
+			}
+			if (this.ingestion.size >= 5000) {
+				return false;
+			}
+		}
+		this.ingestion.set(address, { until: now + 60_000, count: 1 });
+		return true;
+	}
 	private readonly failures = new Map<string, { count: number; until: number }>();
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -115,14 +136,27 @@ export class Registry extends DurableObject<Env> {
 				id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
 				name TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER
 			);
-			CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+			CREATE TABLE IF NOT EXISTS audit (workspace TEXT NOT NULL,at INTEGER NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,detail TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS workspace_audit ON audit(workspace,at DESC);
+ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		`);
 		const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(projects)").toArray();
 		if (!columns.some(({ name }) => name === "workspace_id")) {
 			// Projects from before accounts existed belong to the administrator.
 			this.sql.exec(`ALTER TABLE projects ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '${MAIN}'`);
 		}
+		if (
+			!this.sql
+				.exec<{ name: string }>("PRAGMA table_info(invites)")
+				.toArray()
+				.some((c) => c.name === "viewer")
+		) {
+			this.sql.exec("ALTER TABLE invites ADD COLUMN viewer INTEGER DEFAULT 0");
+		}
 		const tokenColumns = this.sql.exec<{ name: string }>("PRAGMA table_info(tokens)").toArray();
+		if (!tokenColumns.some((c) => c.name === "expires_at")) {
+			this.sql.exec("ALTER TABLE tokens ADD COLUMN expires_at INTEGER");
+		}
 		if (!tokenColumns.some(({ name }) => name === "created_by")) {
 			this.sql.exec("ALTER TABLE tokens ADD COLUMN created_by TEXT");
 		}
@@ -167,6 +201,8 @@ export class Registry extends DurableObject<Env> {
 		);
 		this.sql.exec("DELETE FROM logins WHERE expires_at < ?", now - DAY);
 		this.deletePeopleWithoutWorkspace();
+		this.sql.exec("DELETE FROM audit WHERE at<?", now - 30 * DAY);
+		this.sql.exec("DELETE FROM tokens WHERE expires_at<=?", now);
 		this.sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
 	}
 
@@ -297,7 +333,7 @@ export class Registry extends DurableObject<Env> {
 			.map((row): Workspace => ({
 				id: row.id,
 				name: row.name,
-				role: row.role === "owner" ? "owner" : "member",
+				role: row.role === "viewer" ? "viewer" : row.role === "owner" ? "owner" : "member",
 				suspended: row.suspended === 1,
 				limits: toLimits(row),
 				projects: this.projectsOf(row.id),
@@ -308,7 +344,12 @@ export class Registry extends DurableObject<Env> {
 	// --- Invitations --------------------------------------------------------
 
 	/** Invites to a workspace, or to a new one when `workspaceId` is null. */
-	invite(email: string, workspaceId: string | null, hash: string): PendingInvite | Failure {
+	invite(
+		email: string,
+		workspaceId: string | null,
+		hash: string,
+		viewer = false,
+	): PendingInvite | Failure {
 		const now = Date.now();
 		// An earlier invitation to the same place is replaced.
 		this.sql.exec(
@@ -358,13 +399,14 @@ export class Registry extends DurableObject<Env> {
 			expiresAt: now + INVITE_LIFETIME,
 		};
 		this.sql.exec(
-			"INSERT INTO invites VALUES (?, ?, ?, ?, 1, ?, ?)",
+			"INSERT INTO invites VALUES (?, ?, ?, ?, 1, ?, ?,?)",
 			invite.id,
 			hash,
 			email,
 			workspaceId,
 			now,
 			invite.expiresAt,
+			viewer ? 1 : 0,
 		);
 		return invite;
 	}
@@ -372,7 +414,7 @@ export class Registry extends DurableObject<Env> {
 	private invites(where: string, ...params: Array<SqlStorageValue>): Array<PendingInvite> {
 		return this.sql
 			.exec<InviteRow>(
-				`SELECT id, email, workspace_id, expires_at FROM invites
+				`SELECT id, email, workspace_id, expires_at,viewer FROM invites
 				WHERE open = 1 AND expires_at > ? AND ${where} ORDER BY created_at DESC`,
 				Date.now(),
 				...params,
@@ -383,6 +425,7 @@ export class Registry extends DurableObject<Env> {
 				email: r.email,
 				workspaceId: r.workspace_id,
 				expiresAt: r.expires_at,
+				viewer: r.viewer === 1,
 			}));
 	}
 
@@ -450,9 +493,10 @@ export class Registry extends DurableObject<Env> {
 			this.sql.exec("INSERT INTO members VALUES (?, ?, 'owner')", id, userId);
 		} else {
 			this.sql.exec(
-				"INSERT OR IGNORE INTO members VALUES (?, ?, 'member')",
+				"INSERT OR IGNORE INTO members VALUES (?, ?, ?)",
 				invite.workspaceId,
 				userId,
+				invite.viewer ? "viewer" : "member",
 			);
 		}
 		this.sql.exec("UPDATE invites SET open = 0 WHERE id = ?", invite.id);
@@ -475,7 +519,7 @@ export class Registry extends DurableObject<Env> {
 			.map((r) => ({
 				userId: r.id,
 				email: r.email,
-				role: r.role === "owner" ? "owner" : "member",
+				role: r.role === "viewer" ? "viewer" : r.role === "owner" ? "owner" : "member",
 			}));
 	}
 
@@ -501,12 +545,23 @@ export class Registry extends DurableObject<Env> {
 			: null;
 	}
 
-	setRole(workspaceId: string, userId: string, role: "owner" | "member"): Failure | null {
+	setRole(
+		workspaceId: string,
+		userId: string,
+		role: "owner" | "member" | "viewer",
+	): Failure | null {
 		if (!this.membersOf(workspaceId).some((m) => m.userId === userId)) {
 			return { error: "This person isn't in the workspace any more." };
 		}
-		const failure = role === "member" ? this.mustStayOwner(workspaceId, userId) : null;
+		const failure = role !== "owner" ? this.mustStayOwner(workspaceId, userId) : null;
 		if (!failure) {
+			if (role !== "owner") {
+				this.sql.exec(
+					"DELETE FROM tokens WHERE created_by=? AND project_id IN (SELECT id FROM projects WHERE workspace_id=?)",
+					userId,
+					workspaceId,
+				);
+			}
 			this.sql.exec(
 				"UPDATE members SET role = ? WHERE workspace_id = ? AND user_id = ?",
 				role,
@@ -585,6 +640,7 @@ export class Registry extends DurableObject<Env> {
 		this.sql.exec("DELETE FROM projects WHERE workspace_id = ?", id);
 		this.sql.exec("DELETE FROM members WHERE workspace_id = ?", id);
 		this.sql.exec("DELETE FROM invites WHERE workspace_id = ?", id);
+		this.sql.exec("DELETE FROM audit WHERE workspace=?", id);
 		this.sql.exec("DELETE FROM workspaces WHERE id = ?", id);
 		this.deletePeopleWithoutWorkspace();
 		return null;
@@ -695,14 +751,50 @@ export class Registry extends DurableObject<Env> {
 
 	// --- Access tokens ------------------------------------------------------
 
+	record(workspace: string, actor: string, action: string, detail: string) {
+		this.sql.exec(
+			"INSERT INTO audit VALUES (?,?,?,?,?)",
+			workspace,
+			Date.now(),
+			actor,
+			action,
+			detail.slice(0, 200),
+		);
+	}
+	audit(workspace: string) {
+		return this.sql
+			.exec<{ at: number; actor: string; action: string; detail: string }>(
+				"SELECT at, actor,action,detail FROM audit WHERE workspace=? ORDER BY at DESC,rowid DESC LIMIT 200",
+				workspace,
+			)
+			.toArray();
+	}
+	sessionExpiry(hash: string) {
+		return (
+			this.first<{ expires_at: number }>("SELECT expires_at FROM sessions WHERE hash=?", hash)
+				?.expires_at ?? 0
+		);
+	}
 	tokens(projectId: string): Array<ApiToken> {
 		return this.sql
-			.exec<{ id: string; name: string; created_at: number; used_at: number | null }>(
-				"SELECT id, name, created_at, used_at FROM tokens WHERE project_id = ? ORDER BY created_at",
+			.exec<{
+				id: string;
+				name: string;
+				created_at: number;
+				expires_at: number | null;
+				used_at: number | null;
+			}>(
+				"SELECT id, name, created_at, used_at,expires_at FROM tokens WHERE project_id = ? ORDER BY created_at",
 				projectId,
 			)
 			.toArray()
-			.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, usedAt: r.used_at }));
+			.map((r) => ({
+				id: r.id,
+				name: r.name,
+				createdAt: r.created_at,
+				usedAt: r.used_at,
+				expiresAt: r.expires_at,
+			}));
 	}
 
 	createToken(
@@ -710,20 +802,38 @@ export class Registry extends DurableObject<Env> {
 		name: string,
 		hash: string,
 		createdBy: string,
+		days = 90,
+		rotate = "",
 	): ApiToken | Failure {
+		if (!Number.isInteger(days) || days < 1 || days > 365) {
+			return { error: "Choose 1 to 365 days." };
+		}
+		if (rotate) {
+			if (!this.tokens(projectId).some((t) => t.id === rotate)) {
+				return { error: "Token not found." };
+			}
+			this.deleteToken(projectId, rotate);
+		}
 		if (this.tokens(projectId).length >= TOKENS_PER_PROJECT) {
 			return { error: `A project can have ${TOKENS_PER_PROJECT} tokens. Delete one first.` };
 		}
-		const token = { id: crypto.randomUUID(), name, createdAt: Date.now(), usedAt: null };
+		const token = {
+			id: crypto.randomUUID(),
+			name,
+			createdAt: Date.now(),
+			usedAt: null,
+			expiresAt: Date.now() + days * DAY,
+		};
 		this.sql.exec(
-			`INSERT INTO tokens (id, hash, project_id, name, created_at, created_by)
-			VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO tokens (id, hash, project_id, name, created_at, created_by,expires_at)
+ VALUES (?, ?, ?, ?, ?, ?,?)`,
 			token.id,
 			hash,
 			projectId,
 			name,
 			token.createdAt,
 			createdBy,
+			token.expiresAt,
 		);
 		return token;
 	}
@@ -734,17 +844,28 @@ export class Registry extends DurableObject<Env> {
 
 	/** The project that a token belongs to, unless its workspace is suspended. */
 	projectOfToken(hash: string): Project | null {
-		const row = this.first<ProjectRow>(
-			`SELECT projects.* FROM tokens
+		return this.tokenAccess(hash)?.project ?? null;
+	}
+	tokenAccess(hash: string) {
+		const row = this.first<
+			ProjectRow & { workspace_id: string; token_id: string; expires_at: number | null }
+		>(
+			`SELECT projects.*,tokens.id AS token_id,tokens.expires_at FROM tokens
 			JOIN projects ON projects.id = project_id
 			JOIN workspaces ON workspaces.id = workspace_id
-			WHERE hash = ? AND suspended = 0`,
+			WHERE hash = ? AND suspended = 0 AND (expires_at IS NULL OR expires_at>?)`,
 			hash,
+			Date.now(),
 		);
 		if (!row) {
 			return null;
 		}
 		this.sql.exec("UPDATE tokens SET used_at = ? WHERE hash = ?", Date.now(), hash);
-		return toProject(row);
+		return {
+			project: toProject(row),
+			workspace: row.workspace_id,
+			id: row.token_id,
+			expires: row.expires_at,
+		};
 	}
 }
