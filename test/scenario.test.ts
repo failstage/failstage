@@ -8,6 +8,7 @@ import {
 } from "../packages/playwright/scenario.ts";
 import type { Experiment, RouteResult, Severity } from "../src/shared/protocol.ts";
 import { issueFor, newIssueUrl } from "../src/shared/report.ts";
+import { regression } from "../web/cockpit/regression.ts";
 import { parseTraffic } from "../web/cockpit/traffic.ts";
 
 const API = "https://api.test";
@@ -156,4 +157,23 @@ it("exports validated stages without session identifiers or CI metadata", () => 
 	expect(config.scenarios[0].failures).toEqual(exp.failures);
 	exp.failures[0].targets[0].path = "/bad?key=private";
 	expect(exportConfig(exp)).toBeNull();
+});
+
+it("only alerts the selected service owner on comparable, well-covered results", () => {
+	const now = outcome("broken");
+	const before = outcome("resilient");
+	now.result!.visitedCoverage = 1;
+	before.result!.visitedCoverage = 1;
+	before.id = "earlier";
+	const alert = (owner = "Team") => regression([now, before], { [API]: "Team" }, owner);
+	expect(alert()?.previous).toBe(0);
+	expect(alert("Other")).toBeNull();
+	now.result!.coverage = 0.79;
+	expect(alert()).toBeNull();
+	now.result!.coverage = 1;
+	now.result!.dropped = 1;
+	expect(alert()).toBeNull();
+	now.result!.dropped = 0;
+	now.context = { scenario: "different", branch: "feature", commit: "abc" };
+	expect(alert()).toBeNull();
 });
