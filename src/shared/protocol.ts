@@ -475,7 +475,48 @@ export interface Team {
 	invites: Array<PendingInvite>;
 }
 
+/** The pages of the cockpit whose use is counted. */
+export const APP_PAGES = [
+	"outages",
+	"resilience",
+	"wiring",
+	"checks",
+	"services",
+	"usage",
+	"history",
+	"setup",
+	"team",
+	"new",
+] as const;
+export type AppPage = (typeof APP_PAGES)[number];
+
+/** How many days it is kept who used the app, and how often its pages opened. */
+export const APP_USAGE_DAYS = 30;
+
+/** Who uses the app itself. Days are counted from 1 January 1970, in UTC. */
+export interface AppUsage {
+	today: number;
+	/** The first day that was counted. */
+	since: number;
+	/** People who used the app today, and in the last 7 and 30 days. */
+	active: { day: number; week: number; month: number };
+	/** Leaves out days on which nobody used the app. */
+	days: Array<{ day: number; people: number }>;
+	/** Everyone except the administrator, once for each of their workspaces. */
+	people: Array<{
+		userId: string;
+		email: string;
+		workspaceId: string;
+		workspace: string;
+		lastDay: number | null;
+		days: number;
+	}>;
+	/** Totals, without who opened the page. */
+	pages: Array<{ page: string; views: number }>;
+}
+
 export interface AdminOverview {
+	usage: AppUsage;
 	workspaces: Array<{
 		id: string;
 		name: string;

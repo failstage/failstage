@@ -100,7 +100,16 @@ test("an invited customer gets a workspace of their own", async ({ browser }) =>
 
 	await admin.reload();
 	await admin.getByRole("link", { name: "Admin" }).click();
-	const row = admin.getByRole("row").filter({ hasText: email });
+	const row = admin
+		.getByRole("row")
+		.filter({ hasText: email })
+		.filter({ has: admin.getByRole("button") });
+	// The administrator sees that the customer uses the app, but isn't counted.
+	const used = admin.getByRole("region", { name: "Usage" });
+	const person = used.getByRole("row").filter({ hasText: email }).filter({ hasNotText: "mate-" });
+	await expect(person).toContainText("Today");
+	await expect(used.getByRole("row", { name: /^Usage/ })).toBeVisible();
+	await expect(used.getByText("Administrator", { exact: true })).toHaveCount(0);
 	await row.getByRole("button", { name: "Manage" }).click();
 	if (shots) {
 		await admin.screenshot({

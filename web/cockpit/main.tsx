@@ -12,6 +12,7 @@ import { ResilienceView } from "./resilience.tsx";
 import type { Plan } from "./resilience.tsx";
 import { PROJECT_PAGES, projectLink, useRoute } from "./route.ts";
 import type { ProjectPage } from "./route.ts";
+import { useSeen } from "./seen.ts";
 import { RegressionAlerts, ServicesView } from "./services.tsx";
 import { ChecksView, RepositoryForm, TokensForm, TrafficForm } from "./settings.tsx";
 import { Logo, Footer, OpenLink, SignIn, takeLink } from "./sign-in.tsx";
@@ -128,6 +129,7 @@ type Frame = (page: ProjectPage | null, children: ReactNode) => ReactNode;
 
 function ProjectPages({
 	project,
+	countIn,
 	isOwner,
 	viewer,
 	page: chosen,
@@ -136,6 +138,8 @@ function ProjectPages({
 	onChanged,
 }: {
 	project: Project;
+	/** The workspace to count page views in. Null for the administrator. */
+	countIn: string | null;
 	/** Whether the signed-in person owns the project's workspace. */
 	isOwner: boolean;
 	viewer: boolean;
@@ -157,6 +161,8 @@ function ProjectPages({
 		viewer && chosen !== "usage" && chosen !== "history"
 			? "history"
 			: (chosen ?? (isNew ? "setup" : "outages"));
+	// Until the overview arrives, it isn't known which page opens by default.
+	useSeen(countIn, chosen || state.overview ? page : null);
 	const online = state.sessions.length;
 	const settings = { projectId: project.id, overview: state.overview, onSaved: state.refresh };
 	const live = state.running.some((e) => e.status === "running");
@@ -255,6 +261,8 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 	const isAdminPage = route.at === "admin" && account.isAdmin;
 	const isTeamPage = route.at === "team" && workspace !== undefined;
 	const name = account.email || "Administrator";
+	const countIn = account.isAdmin ? null : (workspace?.id ?? null);
+	useSeen(countIn, isTeamPage ? "team" : project || workspace?.role === "viewer" ? null : "new");
 
 	const frame: Frame = (page, children) => (
 		<div className="app" data-collapsed={collapsed}>
@@ -401,6 +409,7 @@ function Shell({ account, reload }: { account: Account; reload: () => Promise<vo
 			<ProjectPages
 				key={project.id}
 				project={project}
+				countIn={countIn}
 				isOwner={workspace?.role === "owner"}
 				viewer={workspace?.role === "viewer"}
 				page={route.at === "project" ? route.page : null}
