@@ -2,9 +2,10 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
-## Unreleased
+## 0.7.0
 
-- Show under Admin whether people use the app: who was active on which days, and how often each page is opened. The server counts this itself, without any other service, and deletes it after 30 days.
+- Admin now shows each person’s active days and aggregate page views. Page counts do not identify visitors. The server deletes usage data after 30 days. If you host Failstage for others, update your privacy policy.
+- Add repository instructions for semantic versioning, changelogs, verification and release PRs.
 
 ## 0.6.1
 
