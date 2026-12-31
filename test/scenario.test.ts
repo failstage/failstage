@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ConfigError, judge, parseConfig, toMarkdown } from "../packages/playwright/scenario.ts";
+import {
+	ConfigError,
+	exportConfig,
+	judge,
+	parseConfig,
+	toMarkdown,
+} from "../packages/playwright/scenario.ts";
 import type { Experiment, RouteResult, Severity } from "../src/shared/protocol.ts";
 import { issueFor, newIssueUrl } from "../src/shared/report.ts";
 import { parseTraffic } from "../web/cockpit/traffic.ts";
@@ -131,4 +137,23 @@ it("treats a visit without the required fault as inconclusive", () => {
 	const targets = Array.from({ length: 100 }, (_, i) => "GET " + API + "/" + i);
 	expect(parse({ targets }).failures[0].targets).toHaveLength(100);
 	expect(() => parse({ targets: [...targets, targets[0]] })).toThrow(ConfigError);
+});
+
+it("exports validated stages without session identifiers or CI metadata", () => {
+	const exp = {
+		...outcome("broken"),
+		name: "Private branch",
+		sessionIds: ["secret"],
+		label: "hidden",
+		startedAt: 0,
+		endsAt: 30_000,
+		failures: parse({ stages: [{ fault: "down", seconds: 10 }, { fault: "latency" }] }).failures,
+	};
+	const exported = exportConfig(exp)!;
+	expect(exported).not.toMatch(/Private|secret|hidden/);
+	const config = parseConfig(JSON.parse(exported));
+	expect(config.timeout).toBe(30);
+	expect(config.scenarios[0].failures).toEqual(exp.failures);
+	exp.failures[0].targets[0].path = "/bad?key=private";
+	expect(exportConfig(exp)).toBeNull();
 });

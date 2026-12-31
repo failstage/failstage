@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { Overview, ServiceStats } from "../../src/shared/protocol.ts";
+import { projectLink } from "./route.ts";
+import { MIN_COVERAGE } from "../../src/shared/gaps.ts";
+import type { Experiment, Overview, ServiceStats } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import { Empty, Loading, Meter } from "./parts.tsx";
 
@@ -146,5 +148,107 @@ export function ServicesView({
 				fails. “At risk” is the service&apos;s most used endpoint.
 			</p>
 		</section>
+	);
+}
+
+/** Compare the latest two well-covered runs of each identical single-service plan. */
+export function regression(
+	history: Array<Experiment>,
+	owners: Record<string, string>,
+	owner: string,
+) {
+	const latest = new Map<string, Experiment>();
+	const compared = new Set<string>();
+	for (const e of history) {
+		const result = e.result;
+		if (
+			e.status !== "done" ||
+			!result ||
+			result.dropped ||
+			result.missedStages?.length ||
+			result.unknownExposure ||
+			result.coverage < MIN_COVERAGE ||
+			result.visitedCoverage === undefined
+		) {
+			continue;
+		}
+		const origins = new Set(e.failures.flatMap((f) => f.targets.map((t) => t.origin)));
+		const origin = [...origins][0];
+		if (origins.size !== 1 || !owner || owners[origin] !== owner) {
+			continue;
+		}
+		const key = JSON.stringify([
+			e.failures,
+			e.context?.branch,
+			e.context?.scenario,
+			e.endsAt - e.startedAt,
+		]);
+		if (compared.has(key)) {
+			continue;
+		}
+		const next = latest.get(key);
+		if (!next) {
+			latest.set(key, e);
+			continue;
+		}
+		compared.add(key);
+		if (next.result!.score > result.score) {
+			return { origin, next, previous: result.score };
+		}
+	}
+	return null;
+}
+export function RegressionAlerts({
+	projectId,
+	overview,
+	history,
+	configure,
+}: {
+	projectId: string;
+	overview: Overview | null;
+	history: Array<Experiment>;
+	configure: boolean;
+}) {
+	const key = "failstage:watch:" + projectId;
+	const [owner, setOwner] = useState(() => {
+		try {
+			return localStorage.getItem(key) ?? "";
+		} catch {
+			return "";
+		}
+	});
+	const owners = overview?.settings.owners ?? {};
+	const alert = owner && regression(history, owners, owner);
+	return (
+		<>
+			{configure && (
+				<label className="row">
+					Show regression alerts in this browser
+					<select
+						value={owner}
+						onChange={(event) => {
+							setOwner(event.target.value);
+							try {
+								localStorage.setItem(key, event.target.value);
+							} catch {
+								/* Keep the preference for this visit. */
+							}
+						}}
+					>
+						<option value="">Off</option>
+						{Array.from(new Set(Object.values(owners)), (name) => (
+							<option key={name}>{name}</option>
+						))}
+					</select>
+				</label>
+			)}
+			{alert && (
+				<div role="status" className="alert">
+					{owner} · {alert.origin} · Observed blast radius rose from {alert.previous} to{" "}
+					{alert.next.result?.score} of 100.{" "}
+					<a href={projectLink(projectId, "history") + "/" + alert.next.id}>View outage</a>
+				</div>
+			)}
+		</>
 	);
 }

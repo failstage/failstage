@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { Account, Project, Workspace } from "../../src/shared/protocol.ts";
+import type { Account, Project, Workspace, Experiment } from "../../src/shared/protocol.ts";
 import { ApiError, call, errorText } from "./api.ts";
 import { useProject } from "./live.ts";
 import { CollapseIcon, useCollapsed } from "./collapse.tsx";
@@ -12,10 +12,11 @@ import { ResilienceView } from "./resilience.tsx";
 import type { Plan } from "./resilience.tsx";
 import { PROJECT_PAGES, projectLink, useRoute } from "./route.ts";
 import type { ProjectPage } from "./route.ts";
-import { ServicesView } from "./services.tsx";
+import { RegressionAlerts, ServicesView } from "./services.tsx";
 import { ChecksView, RepositoryForm, TokensForm, TrafficForm } from "./settings.tsx";
 import { Logo, Footer, OpenLink, SignIn, takeLink } from "./sign-in.tsx";
-import { HistoryView, ProjectForm, SetupView, UsageView } from "./views.tsx";
+import { HistoryView } from "./history.tsx";
+import { ProjectForm, SetupView, UsageView } from "./views.tsx";
 import { WiringView } from "./wiring.tsx";
 import "./styles.css";
 
@@ -31,25 +32,32 @@ const PAGE_NAMES: Record<ProjectPage, string> = {
 };
 
 /** Stays in view while scrolling, so an outage can always be stopped. */
-function StopBar({ projectId }: { projectId: string }) {
+function StopBar({ projectId, running }: { projectId: string; running: Array<Experiment> }) {
 	const [error, setError] = useState("");
 	return (
 		<div className="alert stop">
 			<span role={error ? "alert" : "status"}>
 				{error ? `${error} The outage still ends at its time limit.` : "An outage is running."}
 			</span>
-			<button
-				type="button"
-				className="danger"
-				onClick={() => {
-					setError("");
-					call(`/projects/${projectId}/stop`, "POST", {}).catch((error_: unknown) =>
-						setError(errorText(error_)),
-					);
-				}}
-			>
-				Stop outage
-			</button>
+			{[...running, ...(running.length > 1 ? [null] : [])].map((e) => (
+				<button
+					type="button"
+					className="danger"
+					key={e?.id ?? "all"}
+					onClick={() => {
+						setError("");
+						call("/projects/" + projectId + "/stop", "POST", e ? { id: e.id } : {}).catch(
+							(error_: unknown) => setError(errorText(error_)),
+						);
+					}}
+				>
+					{!e
+						? "Stop all outages"
+						: running.length === 1
+							? "Stop outage"
+							: "Stop " + e.name + " · " + e.id.slice(0, 6)}
+				</button>
+			))}
 		</div>
 	);
 }
@@ -160,7 +168,12 @@ function ProjectPages({
 					Read-only access
 				</p>
 			)}
-			{live && !viewer && <StopBar projectId={project.id} />}
+			{live && !viewer && (
+				<StopBar
+					projectId={project.id}
+					running={state.running.filter((e) => e.status === "running")}
+				/>
+			)}
 			{!state.connected && (
 				<div className="alert" role="status">
 					Reconnecting…
@@ -178,6 +191,12 @@ function ProjectPages({
 						{online === 1 ? "1 session online" : `${online} sessions online`}
 					</span>
 				</PageTitle>
+				<RegressionAlerts
+					projectId={project.id}
+					overview={state.overview}
+					history={state.history}
+					configure={page === "services"}
+				/>
 				{page === "outages" && <OutageView projectId={project.id} state={state} plan={plan} />}
 				{page === "resilience" && <ResilienceView {...settings} onPlan={prepare} />}
 				{page === "wiring" && (
@@ -188,7 +207,10 @@ function ProjectPages({
 				{page === "services" && <ServicesView {...settings} />}
 				{page === "history" && (
 					<HistoryView
-						key={item}
+						sessions={state.sessions}
+						viewer={viewer}
+						settings={state.overview?.settings}
+						onSaved={state.refresh}
 						projectId={project.id}
 						history={state.history}
 						selected={item}

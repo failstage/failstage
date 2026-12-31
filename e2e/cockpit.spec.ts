@@ -103,6 +103,12 @@ test("checks, suggestions, combined failures, recovery and issues", async ({
 	const issue = cockpit.getByRole("link", { name: "Create issue" }).first();
 	expect(await issue.getAttribute("href")).toContain("https://github.com/acme/shop/issues/new?");
 	await shoot(cockpit, "14-history");
+	await cockpit.getByRole("button", { name: "Save plan" }).click();
+	await expect(cockpit.getByRole("heading", { name: "Saved plans" })).toBeVisible();
+	await expect(cockpit.getByRole("button", { name: "Copy failstage.json" })).toBeVisible();
+	await open("history/expired");
+	await expect(cockpit.getByText("This outage has expired or does not exist.")).toBeVisible();
+	await expect(cockpit.getByText("Check failed: #pay can be used", { exact: true })).toHaveCount(0);
 
 	await open("services");
 	const owner = cockpit.getByLabel(`Owner of ${server}`);

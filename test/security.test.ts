@@ -215,3 +215,22 @@ it("revokes existing streams when tokens rotate or origins change", async () => 
 	expect(await sdk).toBe(4001);
 	expect((await connect()).status).toBe(403);
 });
+
+it("keeps older links accessible outside the first hundred filtered results", async () => {
+	const room = exports.ProjectRoom.getByName("history-pages");
+	await runInDurableObject(room, (_, state) => {
+		for (let i = 0; i < 101; i++) {
+			state.storage.sql.exec(
+				"INSERT INTO experiments(id,name,targets,fault,session_ids,status,started_at,ends_at,prediction,context) VALUES (?, 'Example','[]','{}','[]','done',?,?,'{}',?)",
+				String(i),
+				i,
+				i + 5000,
+				JSON.stringify({ branch: "main", scenario: "Example", commit: "" }),
+			);
+		}
+	});
+	expect(await room.listExperiments("Example", "main")).toHaveLength(100);
+	expect((await room.listExperiments("Example", "main", 100)).map((e) => e.id)).toEqual(["0"]);
+	expect((await room.experiment("0"))?.name).toBe("Example");
+	expect(await room.experiment("gone")).toBeNull();
+});

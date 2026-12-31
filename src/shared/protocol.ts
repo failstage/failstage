@@ -361,7 +361,9 @@ export interface GroupStats extends ServiceGroup {
 	lastTest: { id: string; at: number; score: number } | null;
 }
 
+export type SavedPlan = Pick<StartExperiment, "name" | "failures" | "durationSec">;
 export interface ProjectSettings {
+	plans?: Array<SavedPlan>;
 	journeys: Array<CriticalJourney>;
 	groups: Array<ServiceGroup>;
 	checks: Array<Check>;
