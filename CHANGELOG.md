@@ -2,6 +2,10 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## Unreleased
+
+- Show under Admin whether people use the app: who was active on which days, and how often each page is opened. The server counts this itself, without any other service, and deletes it after 30 days.
+
 ## 0.6.1
 
 - Update the landing page and guides for coverage, replay and privacy. Support a canonical domain behind an existing proxy. Verify backup restoration, authentication and outage expiry with disposable Docker volumes in CI.

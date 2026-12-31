@@ -1,3 +1,4 @@
+import { APP_PAGES } from "./shared/protocol.ts";
 import type { Account, Project, PublicConfig, Workspace } from "./shared/protocol.ts";
 import {
 	hashToken,
@@ -593,6 +594,19 @@ async function audited(
 async function signedInApi(call: Call, account: Account, route: string): Promise<Response> {
 	if (route === "GET /me") {
 		return Response.json(account);
+	}
+	if (route === "POST /seen") {
+		const body = await call.request.json<{ workspace?: unknown; page?: unknown }>();
+		const workspace = account.workspaces.find((w) => w.id === body.workspace && !w.suspended);
+		const page = APP_PAGES.find((p) => p === body.page);
+		if (!workspace || !page) {
+			return fail(400, "Unknown workspace or page.");
+		}
+		// The administrator runs the server, and would only blur how customers use it.
+		if (!account.isAdmin) {
+			await registryOf(call.ctx).seen(account.userId, workspace.id, page);
+		}
+		return done();
 	}
 	const [, section, id = "", ...rest] = route.split(" ")[1].split("/");
 	if (section === "admin") {

@@ -1,8 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
+import { APP_USAGE_DAYS } from "../shared/protocol.ts";
 import type {
 	Account,
 	AdminOverview,
 	ApiToken,
+	AppPage,
+	AppUsage,
 	Limits,
 	LinkInfo,
 	PendingInvite,
@@ -28,6 +31,8 @@ const ADMIN = "admin";
 const MAIN = "main";
 
 const TOKENS_PER_PROJECT = 10;
+
+const dayOf = (time: number) => Math.floor(time / DAY);
 
 const NEW_WORKSPACE: Limits = { projects: 3, members: 5, sessions: 200, events: 200_000 };
 
@@ -139,6 +144,14 @@ export class Registry extends DurableObject<Env> {
 			CREATE TABLE IF NOT EXISTS audit (workspace TEXT NOT NULL,at INTEGER NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,detail TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS workspace_audit ON audit(workspace,at DESC);
  CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+			CREATE TABLE IF NOT EXISTS activity (
+				day INTEGER NOT NULL, workspace_id TEXT NOT NULL, user_id TEXT NOT NULL,
+				PRIMARY KEY (day, workspace_id, user_id)
+			);
+			CREATE TABLE IF NOT EXISTS page_views (
+				day INTEGER NOT NULL, page TEXT NOT NULL, views INTEGER NOT NULL,
+				PRIMARY KEY (day, page)
+			);
 		`);
 		const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(projects)").toArray();
 		if (!columns.some(({ name }) => name === "workspace_id")) {
@@ -168,6 +181,7 @@ export class Registry extends DurableObject<Env> {
 			now,
 		);
 		this.sql.exec("INSERT OR IGNORE INTO members VALUES (?, ?, 'owner')", MAIN, ADMIN);
+		this.sql.exec("INSERT OR IGNORE INTO meta VALUES ('usage-since', ?)", String(dayOf(now)));
 		void ctx.blockConcurrencyWhile(async () => {
 			await this.endSessionsOfOldAdminToken(env.ADMIN_TOKEN);
 			if ((await ctx.storage.getAlarm()) === null) {
@@ -202,6 +216,9 @@ export class Registry extends DurableObject<Env> {
 		this.sql.exec("DELETE FROM logins WHERE expires_at < ?", now - DAY);
 		this.deletePeopleWithoutWorkspace();
 		this.sql.exec("DELETE FROM audit WHERE at<?", now - 30 * DAY);
+		const oldest = dayOf(now) - APP_USAGE_DAYS;
+		this.sql.exec("DELETE FROM activity WHERE day <= ?", oldest);
+		this.sql.exec("DELETE FROM page_views WHERE day <= ?", oldest);
 		this.sql.exec("DELETE FROM tokens WHERE expires_at<=?", now);
 		this.sql.exec("DELETE FROM sessions WHERE expires_at < ?", now);
 	}
@@ -212,6 +229,9 @@ export class Registry extends DurableObject<Env> {
 		);
 		this.sql.exec("DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)");
 		this.sql.exec("DELETE FROM logins WHERE user_id NOT IN (SELECT id FROM users)");
+		this.sql.exec(
+			"DELETE FROM activity WHERE (workspace_id, user_id) NOT IN (SELECT workspace_id, user_id FROM members)",
+		);
 	}
 
 	private first<T extends Row>(query: string, ...params: Array<SqlStorageValue>): T | null {
@@ -582,6 +602,11 @@ export class Registry extends DurableObject<Env> {
 			workspaceId,
 			userId,
 		);
+		this.sql.exec(
+			"DELETE FROM activity WHERE workspace_id = ? AND user_id = ?",
+			workspaceId,
+			userId,
+		);
 		// Whoever leaves may still have a copy of the tokens they created.
 		this.sql.exec(
 			`DELETE FROM tokens WHERE created_by = ?
@@ -592,10 +617,75 @@ export class Registry extends DurableObject<Env> {
 		return null;
 	}
 
+	// --- Use of the app -----------------------------------------------------
+
+	/** Counts a page that someone opened. Totals aren't linked to the person. */
+	seen(userId: string, workspaceId: string, page: AppPage, now = Date.now()): void {
+		const day = dayOf(now);
+		this.sql.exec("INSERT OR IGNORE INTO activity VALUES (?, ?, ?)", day, workspaceId, userId);
+		this.sql.exec(
+			`INSERT INTO page_views VALUES (?, ?, 1)
+			ON CONFLICT (day, page) DO UPDATE SET views = views + 1`,
+			day,
+			page,
+		);
+	}
+
+	usage(now: number): AppUsage {
+		const today = dayOf(now);
+		const after = today - APP_USAGE_DAYS;
+		const activeSince = (day: number) =>
+			this.sql
+				.exec<{ n: number }>("SELECT COUNT(DISTINCT user_id) AS n FROM activity WHERE day > ?", day)
+				.one().n;
+		return {
+			today,
+			since: Number(
+				this.first<{ value: string }>("SELECT value FROM meta WHERE key = 'usage-since'")?.value ??
+					today,
+			),
+			active: {
+				day: activeSince(today - 1),
+				week: activeSince(today - 7),
+				month: activeSince(after),
+			},
+			days: this.sql
+				.exec<{ day: number; people: number }>(
+					`SELECT day, COUNT(DISTINCT user_id) AS people FROM activity
+					WHERE day > ? GROUP BY day ORDER BY day`,
+					after,
+				)
+				.toArray(),
+			people: this.sql
+				.exec<AppUsage["people"][number]>(
+					`SELECT users.id AS userId, email, workspaces.id AS workspaceId,
+						workspaces.name AS workspace, MAX(day) AS lastDay, COUNT(day) AS days
+					FROM members
+					JOIN users ON users.id = members.user_id
+					JOIN workspaces ON workspaces.id = members.workspace_id
+					LEFT JOIN activity ON activity.user_id = members.user_id
+						AND activity.workspace_id = members.workspace_id AND day > ?
+					WHERE is_admin = 0
+					GROUP BY users.id, workspaces.id
+					ORDER BY lastDay DESC, days DESC, email`,
+					after,
+				)
+				.toArray(),
+			pages: this.sql
+				.exec<{ page: string; views: number }>(
+					`SELECT page, SUM(views) AS views FROM page_views
+					WHERE day > ? GROUP BY page ORDER BY views DESC, page`,
+					after,
+				)
+				.toArray(),
+		};
+	}
+
 	// --- Administration -----------------------------------------------------
 
 	adminOverview(): AdminOverview {
 		return {
+			usage: this.usage(Date.now()),
 			workspaces: this.sql
 				.exec<WorkspaceRow>("SELECT * FROM workspaces ORDER BY created_at")
 				.toArray()

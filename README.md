@@ -49,6 +49,8 @@ Outage results are deleted after 30 days, like everything else that is recorded.
 
 Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**. Viewers can read results and usage. Members can run outages. Owners manage allowed origins, access tokens and project deletion. An owner can make others owners too, and rename the workspace. If a workspace's only owner has left, the administrator can appoint another one under **Admin**.
 
+**Admin** also shows whether people use the app: on which days each person was active, and how often each page was opened, without who opened it. This stays on your server and is deleted after 30 days. If you host Failstage for others, mention it in your privacy policy.
+
 There are no passwords: people sign in with a link that works once. Without email, you copy invitation and sign-in links from the cockpit and send them yourself. Only send a link to the person it is for.
 
 A new workspace can have 3 projects, 5 people, 200 browser sessions online at once, and 200,000 recorded events per project and day. The administrator can change these limits, and suspend or delete a workspace. The administrator's own workspace has no limits.

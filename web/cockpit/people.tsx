@@ -12,6 +12,7 @@ import type {
 import { call, errorText } from "./api.ts";
 import { ConfirmButton } from "./menu.tsx";
 import { CopyButton } from "./parts.tsx";
+import { AppUsageView, lastActive } from "./app-usage.tsx";
 
 /** Loads a list, and runs changes that reload it afterwards. */
 function useList<T>(path: string) {
@@ -375,9 +376,12 @@ type AdminWorkspace = AdminOverview["workspaces"][number];
 
 function WorkspaceRow({
 	workspace,
+	active,
 	change,
 }: {
 	workspace: AdminWorkspace;
+	/** When anyone in it last used the app. */
+	active: string;
 	change: (action: () => Promise<unknown>) => Promise<boolean>;
 }) {
 	const [open, setOpen] = useState(false);
@@ -395,6 +399,7 @@ function WorkspaceRow({
 				</td>
 				<td>{workspace.members.map((m) => m.email || "Administrator").join(", ")}</td>
 				<td className="num">{workspace.projects}</td>
+				<td>{active}</td>
 				<td className="num">
 					<button
 						type="button"
@@ -408,7 +413,7 @@ function WorkspaceRow({
 			</tr>
 			{open && (
 				<tr>
-					<td colSpan={4}>
+					<td colSpan={5}>
 						<form
 							className="stack"
 							style={{ gap: 12, paddingBottom: 12 }}
@@ -532,6 +537,7 @@ export function AdminView() {
 					</p>
 				)}
 			</section>
+			{data && <AppUsageView usage={data.usage} />}
 			<section className="panel">
 				<h2>Workspaces</h2>
 				<div className="scroll">
@@ -541,12 +547,21 @@ export function AdminView() {
 								<th>Name</th>
 								<th>People</th>
 								<th className="num">Projects</th>
+								<th>Last active</th>
 								<th />
 							</tr>
 						</thead>
 						<tbody>
 							{data?.workspaces.map((w) => (
-								<WorkspaceRow key={w.id} workspace={w} change={change} />
+								<WorkspaceRow
+									key={w.id}
+									workspace={w}
+									active={lastActive(
+										data.usage,
+										data.usage.people.filter((p) => p.workspaceId === w.id),
+									)}
+									change={change}
+								/>
 							))}
 						</tbody>
 					</table>

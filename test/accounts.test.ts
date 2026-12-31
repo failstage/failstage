@@ -488,3 +488,85 @@ it("keeps viewer invitations read-only and restricts audit history to owners", a
 		{ action: "POST projects" },
 	]);
 });
+
+describe("use of the app", () => {
+	const DAY = 86_400_000;
+	const usage = async () => (await (await as(admin, "/admin")).json<AdminOverview>()).usage;
+	const see = async (cookie: string, workspace: string, page: string) =>
+		(await as(cookie, "/seen", "POST", { workspace, page })).status;
+
+	it("shows the administrator who was active, and page totals", async () => {
+		const { cookie, account, workspace } = await join("active@u.test", "Uniform");
+		const idle = await join("idle@u.test", "Idle");
+		const before = await usage();
+		const views = (u: typeof before, page: string) =>
+			u.pages.find((p) => p.page === page)?.views ?? 0;
+		expect(await see(cookie, workspace.id, "outages")).toBe(200);
+		expect(await see(cookie, workspace.id, "outages")).toBe(200);
+		expect(await see(cookie, workspace.id, "team")).toBe(200);
+		const after = await usage();
+		expect(after.active.day).toBe(before.active.day + 1);
+		expect(views(after, "outages")).toBe(views(before, "outages") + 2);
+		expect(views(after, "team")).toBe(views(before, "team") + 1);
+		const person = (id: string) => after.people.find((p) => p.userId === id);
+		expect(person(account.userId)).toMatchObject({
+			email: "active@u.test",
+			workspace: "Uniform",
+			lastDay: after.today,
+			days: 1,
+		});
+		expect(person(idle.account.userId)).toMatchObject({ lastDay: null, days: 0 });
+	});
+
+	it("isn't counted for the administrator, other workspaces or unknown pages", async () => {
+		const [mine, other] = [await join("mine@u.test", "Mine"), await join("other@u.test", "Other")];
+		const before = await usage();
+		expect(await see(admin, "main", "outages")).toBe(200);
+		expect(await see(mine.cookie, other.workspace.id, "outages")).toBe(400);
+		expect(await see(mine.cookie, mine.workspace.id, "<script>")).toBe(400);
+		expect(await see("", mine.workspace.id, "outages")).toBe(401);
+		expect(await usage()).toEqual(before);
+		// Only the administrator can read it.
+		expect((await as(mine.cookie, "/admin")).status).toBe(404);
+	});
+
+	it("counts each person once, and forgets them after 30 days or when they leave", async () => {
+		await runInDurableObject(
+			exports.Registry.getByName("usage"),
+			async (instance: Registry, state) => {
+				const now = Date.now();
+				for (const name of ["a", "b"]) {
+					instance.invite(`${name}@u.test`, null, `invite-${name}`);
+					instance.acceptInvite(`invite-${name}`, name, null, `session-${name}`);
+				}
+				const [a, b] = ["session-a", "session-b"].map((s) => instance.account(s)!);
+				const space = a.workspaces[0].id;
+				instance.seen(a.userId, space, "outages", now);
+				instance.seen(a.userId, space, "outages", now - 6 * DAY);
+				instance.seen(a.userId, space, "usage", now - 7 * DAY);
+				instance.seen(b.userId, b.workspaces[0].id, "outages", now - 29 * DAY);
+				instance.seen(b.userId, b.workspaces[0].id, "outages", now - 30 * DAY);
+				const { active, days, people, pages, today } = instance.usage(now);
+				expect(active).toEqual({ day: 1, week: 1, month: 2 });
+				expect(days.map((d) => today - d.day)).toEqual([29, 7, 6, 0]);
+				expect(people.map((p) => [p.email, today - p.lastDay!, p.days])).toEqual([
+					["a@u.test", 0, 3],
+					["b@u.test", 29, 1],
+				]);
+				expect(pages).toEqual([
+					{ page: "outages", views: 3 },
+					{ page: "usage", views: 1 },
+				]);
+
+				const count = (table: string) =>
+					state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n;
+				instance.cleanUp(now);
+				expect([count("activity"), count("page_views")]).toEqual([4, 4]);
+				instance.deleteWorkspace(space);
+				expect(count("activity")).toBe(1);
+				instance.cleanUp(now + 30 * DAY);
+				expect([count("activity"), count("page_views")]).toEqual([0, 0]);
+			},
+		);
+	});
+});
