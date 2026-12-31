@@ -12,6 +12,7 @@
 		<link rel="icon" href="/icon.svg" type="image/svg+xml" />
 		<link rel="preload" href="/bricolage.woff2" as="font" type="font/woff2" crossorigin />
 		<link rel="stylesheet" href="/style.css" />
+		<script defer src="/track.js"></script>
 	</head>
 	<body>
 		<header>
@@ -34,10 +35,22 @@
 				</p>
 				<h2 id="when-you-visit-failstage-com">When you visit failstage.com</h2>
 				<p>
-					We use Cloudflare Web Analytics to count visits and measure how fast pages load. It sets
-					no cookies and doesn't follow you to other sites. It records the page, the site you came
-					from, your browser and device type, your country and page speed. We do this because we
-					have a legitimate interest in knowing whether the site is found and works.
+					We count visits with Scalable Analytics, our own service at collect.scalable.dk. When you
+					open a page, your browser sends a page view with the kind of place you came from, such as
+					Google, GitHub or Direct. When you follow a link to one of a few sites, such as GitHub or
+					our app, it sends that site's domain. It doesn't send which page you opened or the full
+					address you came from.
+				</p>
+				<p>
+					We add these to daily totals by source, country, browser and device type, and keep the
+					totals in a database in the EU for 90 days. They contain no IP addresses or visitor IDs.
+					The counter sets no cookies and stores nothing in your browser. Cloudflare hosts the site
+					and the counter, and processes your IP address and browser details to deliver them.
+				</p>
+				<p>
+					We do this because we have a legitimate interest in knowing whether the site is found and
+					used. To opt out, turn on Global Privacy Control or Do Not Track in your browser. The site
+					also works if you block the counter.
 				</p>
 				<h2 id="when-you-have-an-account">When you have an account</h2>
 				<ul>
@@ -159,7 +172,7 @@
 				</ul>
 				<h2 id="who-else-receives-it">Who else receives it</h2>
 				<p>
-					Cloudflare, Inc. hosts the service, sends our emails and provides the analytics. It
+					Cloudflare, Inc. hosts the service and the visit counter, and sends our emails. It
 					processes data for us under a data processing agreement. Cloudflare runs a worldwide
 					network, so data can be processed outside the EU and EEA, including in the United States.
 					Those transfers rely on the EU-US Data Privacy Framework and the European Commission's
@@ -250,10 +263,5 @@
 				</div>
 			</nav>
 		</footer>
-		<script
-			type="module"
-			src="https://static.cloudflareinsights.com/beacon.min.js"
-			data-cf-beacon='{"token": "d279f9b1673a4005979da70a848233da"}'
-		></script>
 	</body>
 </html>
