@@ -63,10 +63,12 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --tag failstage .
+      - name: Restore a disposable backup and verify expiry
+        run: bash .github/restore.sh
       - name: Start it and sign in
         run: |
           token=$(openssl rand -hex 16)
-          docker run --detach --name failstage --env "ADMIN_TOKEN=$token" --publish 8787:8787 failstage
+          docker run --detach --name failstage --env "ADMIN_TOKEN=$token" --publish 127.0.0.1:8787:8787 failstage
           if ! curl --silent --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8787/api/config; then
             docker logs failstage
             exit 1

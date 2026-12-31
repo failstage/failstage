@@ -133,22 +133,53 @@ docker compose up -d --build</code></pre>
 
 				<h2 id="back-up">Back up and restore</h2>
 				<p>
+					To rehearse a restore from the repository root, run
+					<code>docker build -t failstage .</code> and <code>bash .github/restore.sh</code> with
+					Docker, curl, jq and OpenSSL installed. This creates a temporary project and copies it
+					between two disposable volumes. It verifies sign-in, access and outage expiry. Record the
+					time of each successful real backup separately and periodically restore a copy on an
+					isolated host.
+				</p>
+				<p>
+					Keep the app port on loopback. Set <code>FAILSTAGE_DOMAIN</code> before building with the
+					HTTPS Compose file. If you supply your own proxy, restrict hosts, overwrite the client IP
+					header and rate limit ingestion and sign-in there.
+				</p>
+				<p>
 					Run these in the <code>failstage</code> folder. A backup stops Failstage for a moment, so
 					that the files don’t change while they are copied.
 				</p>
-				<pre><code>docker compose stop failstage
-docker compose run --rm --no-deps -T failstage tar cz -C /data . &lt; /dev/null &gt; ../failstage-backup.tgz
-docker compose up -d</code></pre>
+				<pre><code>(
+  set -eu
+  umask 077
+  archive=$(mktemp ../failstage-backup.XXXXXXXX)
+  docker compose stop failstage
+  trap 'docker compose up -d failstage' EXIT
+  docker compose run --rm --no-deps -T failstage tar cz -C /data . &lt; /dev/null &gt; "$archive"
+  tar tzf "$archive" &gt; /dev/null
+  mv "$archive" ../failstage-backup.tgz
+  date -u '+Backup completed at %FT%TZ'
+)</code></pre>
 				<p>
 					Copy <code>failstage-backup.tgz</code>, which is next to the folder, and
 					<code>.env</code> to another machine. They give access to everything, so store them as
 					carefully as a password. The storage that Failstage uses is still marked experimental, so
 					back up regularly, and before every update.
 				</p>
-				<p>Restoring replaces everything that is there now:</p>
-				<pre><code>docker compose stop failstage
-docker compose run --rm --no-deps -T failstage sh -c 'rm -rf /data/* &amp;&amp; tar xz -C /data' &lt; ../failstage-backup.tgz
-docker compose up -d</code></pre>
+				<p>
+					Restore on a fresh host with an empty data volume. Use a trusted archive, the matching
+					code version and the saved environment. Keep the original volume until you have verified
+					access and history. Keep the restored host isolated from public traffic until you are
+					ready to switch over.
+				</p>
+				<pre><code>tar tzf ../failstage-backup.tgz &gt; /dev/null &amp;&amp;
+docker compose build failstage &amp;&amp;
+docker compose run --rm --no-deps -T failstage sh -c 'test -z "$(ls -A /data)" &amp;&amp; tar xz -C /data' &lt; ../failstage-backup.tgz &amp;&amp;
+docker compose up -d failstage</code></pre>
+				<p>
+					Verify the restored project and recent results. Start the proxy with
+					<code>docker compose up -d</code> when you switch hosts.
+				</p>
 
 				<h2 id="update">Update</h2>
 				<pre><code>git pull
@@ -157,15 +188,17 @@ docker compose up -d --build</code></pre>
 
 				<h2 id="your-own-proxy">Use your own proxy</h2>
 				<p>
-					If a web server already uses ports 80 and 443, leave <code>COMPOSE_FILE</code> and
-					<code>FAILSTAGE_DOMAIN</code> out of <code>.env</code>. Failstage then listens on
-					<code>127.0.0.1:8787</code>, which only the server itself can reach. For nginx, put this
-					in the <code>server</code> block that has your certificate:
+					If a web server already uses ports 80 and 443, omit <code>COMPOSE_FILE</code> and set
+					<code>FAILSTAGE_DOMAIN</code> to the external hostname in <code>.env</code> before
+					building. Failstage then listens on <code>127.0.0.1:8787</code>, which only the server
+					itself can reach. For nginx, put this in the <code>server</code> block that has your
+					certificate:
 				</p>
 				<pre><code>location / {
 	proxy_pass http://127.0.0.1:8787;
 	proxy_http_version 1.1;
-	proxy_set_header Host $http_host;
+	proxy_set_header Host $host;
+	proxy_set_header CF-Connecting-IP $remote_addr;
 	proxy_set_header X-Forwarded-Proto $scheme;
 	proxy_set_header Upgrade $http_upgrade;
 	proxy_set_header Connection "upgrade";

@@ -2,8 +2,13 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.6.1
+
+- Update the landing page and guides for coverage, replay and privacy. Support a canonical domain behind an existing proxy. Verify backup restoration, authentication and outage expiry with disposable Docker volumes in CI.
+
 ## 0.6.0
 
+- Pin the development dependency ws to 8.23.4 following the December security advisories.
 - Stop one outage independently or stop all. Filter and page through history, pin a comparison, and open older results by ID.
 - Save plans, choose fresh sessions for a rerun or copy a validated Playwright configuration. Opt into in-app service regression alerts.
 - Prepare @failstage/playwright and @failstage/node 0.3.0 for the coverage and assignment changes.

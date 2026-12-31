@@ -1,6 +1,9 @@
 services:
   failstage:
-    build: .
+    build:
+      context: .
+      args:
+        FAILSTAGE_DOMAIN: ${FAILSTAGE_DOMAIN:-}
     restart: unless-stopped
     ports:
       # Local only. Put a reverse proxy with HTTPS in front to share it.
