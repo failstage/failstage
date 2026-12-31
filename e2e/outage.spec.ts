@@ -165,12 +165,11 @@ test("learns usage, then breaks one session from the cockpit", async ({ browser 
 	await expect(chosen.getByText("Picked for you")).toBeVisible();
 
 	await cockpit.getByRole("link", { name: "History" }).click();
-	await expect(cockpit.getByRole("heading", { name: "Finished outages", exact: true })).toBeVisible(
-		{
-			timeout: 15_000,
-		},
-	);
-	await expect(cockpit.getByRole("cell", { name: "Resilient" })).toBeVisible();
+	await expect(
+		cockpit.getByRole("heading", { name: "Finished outages", exact: true }),
+	).toBeVisible();
+	// The server waits for recovery observations before publishing the verdict.
+	await expect(cockpit.getByRole("cell", { name: "Resilient" })).toBeVisible({ timeout: 15_000 });
 	await shoot(cockpit, "3-history");
 	await cockpit.getByRole("link", { name: "Usage" }).click();
 	// The shop redirects from /demo as it starts. That isn't a page visit.

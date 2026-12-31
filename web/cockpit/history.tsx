@@ -270,6 +270,8 @@ export function HistoryView({
 				</form>
 				{error ? (
 					<p role="alert">{error}</p>
+				) : !done.length && rows.some((e) => e.status === "settling") ? (
+					<p role="status">Checking recovery before saving the result…</p>
 				) : filtered && !page ? (
 					<Loading />
 				) : !done.length ? (
