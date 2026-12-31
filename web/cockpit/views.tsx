@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import type { Experiment, Overview, Project } from "../../src/shared/protocol.ts";
+import type { Overview, Project } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import { ConfirmButton } from "./menu.tsx";
-import { duration, Empty, JourneyLine, percent, Results, Loading, CopyButton } from "./parts.tsx";
+import { duration, Empty, JourneyLine, percent, Loading, CopyButton } from "./parts.tsx";
 
 export function UsageView({ overview }: { overview: Overview | null }) {
 	if (!overview) {
@@ -99,78 +99,6 @@ export function UsageView({ overview }: { overview: Overview | null }) {
 						</tbody>
 					</table>
 				</div>
-			</section>
-		</div>
-	);
-}
-
-export function HistoryView({
-	projectId,
-	history,
-	selected,
-	repository,
-}: {
-	projectId: string;
-	history: Array<Experiment>;
-	selected: string | null;
-	repository: string;
-}) {
-	const [openId, setOpenId] = useState(selected);
-	const done = history.filter((e) => e.status === "done");
-	const open = done.find((e) => e.id === openId) ?? done[0];
-	if (!open) {
-		return (
-			<div className="panel">
-				<Empty title="No finished outages yet">
-					Start one under Outages. Results are kept here, so you can compare fixes.
-				</Empty>
-			</div>
-		);
-	}
-	return (
-		<div className="stack">
-			<section className="panel">
-				<h2>Finished outages</h2>
-				<div className="scroll">
-					<table>
-						<thead>
-							<tr>
-								<th>Outage</th>
-								<th>When</th>
-								<th className="num">Predicted</th>
-								<th className="num">Observed</th>
-								<th className="num">Tested</th>
-							</tr>
-						</thead>
-						<tbody>
-							{done.map((e) => (
-								<tr key={e.id} data-on={e.id === open.id}>
-									<td>
-										<button
-											type="button"
-											className="link"
-											aria-pressed={e.id === open.id}
-											onClick={() => setOpenId(e.id)}
-										>
-											{e.name}
-										</button>
-									</td>
-									<td>{new Date(e.startedAt).toLocaleString()}</td>
-									<td className="num">{e.prediction.score}</td>
-									<td className="num">{e.result?.score ?? "–"}</td>
-									<td className="num">{e.result ? percent(e.result.coverage) : "–"}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
-			</section>
-			<section className="panel">
-				<header>
-					<h2>{open.name}</h2>
-					<span className="muted">{new Date(open.startedAt).toLocaleString()}</span>
-				</header>
-				<Results key={open.id} projectId={projectId} experiment={open} repository={repository} />
 			</section>
 		</div>
 	);

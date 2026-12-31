@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ConfigError, judge, parseConfig, toMarkdown } from "../packages/playwright/scenario.ts";
+import {
+	ConfigError,
+	exportConfig,
+	judge,
+	parseConfig,
+	toMarkdown,
+} from "../packages/playwright/scenario.ts";
 import type { Experiment, RouteResult, Severity } from "../src/shared/protocol.ts";
 import { issueFor, newIssueUrl } from "../src/shared/report.ts";
+import { regression } from "../web/cockpit/regression.ts";
 import { parseTraffic } from "../web/cockpit/traffic.ts";
 
 const API = "https://api.test";
@@ -131,4 +138,42 @@ it("treats a visit without the required fault as inconclusive", () => {
 	const targets = Array.from({ length: 100 }, (_, i) => "GET " + API + "/" + i);
 	expect(parse({ targets }).failures[0].targets).toHaveLength(100);
 	expect(() => parse({ targets: [...targets, targets[0]] })).toThrow(ConfigError);
+});
+
+it("exports validated stages without session identifiers or CI metadata", () => {
+	const exp = {
+		...outcome("broken"),
+		name: "Private branch",
+		sessionIds: ["secret"],
+		label: "hidden",
+		startedAt: 0,
+		endsAt: 30_000,
+		failures: parse({ stages: [{ fault: "down", seconds: 10 }, { fault: "latency" }] }).failures,
+	};
+	const exported = exportConfig(exp)!;
+	expect(exported).not.toMatch(/Private|secret|hidden/);
+	const config = parseConfig(JSON.parse(exported));
+	expect(config.timeout).toBe(30);
+	expect(config.scenarios[0].failures).toEqual(exp.failures);
+	exp.failures[0].targets[0].path = "/bad?key=private";
+	expect(exportConfig(exp)).toBeNull();
+});
+
+it("only alerts the selected service owner on comparable, well-covered results", () => {
+	const now = outcome("broken");
+	const before = outcome("resilient");
+	now.result!.visitedCoverage = 1;
+	before.result!.visitedCoverage = 1;
+	before.id = "earlier";
+	const alert = (owner = "Team") => regression([now, before], { [API]: "Team" }, owner);
+	expect(alert()?.previous).toBe(0);
+	expect(alert("Other")).toBeNull();
+	now.result!.coverage = 0.79;
+	expect(alert()).toBeNull();
+	now.result!.coverage = 1;
+	now.result!.dropped = 1;
+	expect(alert()).toBeNull();
+	now.result!.dropped = 0;
+	now.context = { scenario: "different", branch: "feature", commit: "abc" };
+	expect(alert()).toBeNull();
 });

@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { Overview, ServiceStats } from "../../src/shared/protocol.ts";
+import { projectLink } from "./route.ts";
+import { regression } from "./regression.ts";
+import type { Experiment, Overview, ServiceStats } from "../../src/shared/protocol.ts";
 import { call, errorText } from "./api.ts";
 import { Empty, Loading, Meter } from "./parts.tsx";
 
@@ -146,5 +148,60 @@ export function ServicesView({
 				fails. “At risk” is the service&apos;s most used endpoint.
 			</p>
 		</section>
+	);
+}
+
+export function RegressionAlerts({
+	projectId,
+	overview,
+	history,
+	configure,
+}: {
+	projectId: string;
+	overview: Overview | null;
+	history: Array<Experiment>;
+	configure: boolean;
+}) {
+	const key = "failstage:watch:" + projectId;
+	const [owner, setOwner] = useState(() => {
+		try {
+			return localStorage.getItem(key) ?? "";
+		} catch {
+			return "";
+		}
+	});
+	const owners = overview?.settings.owners ?? {};
+	const alert = owner && regression(history, owners, owner);
+	return (
+		<>
+			{configure && (
+				<label className="row">
+					Show regression alerts in this browser
+					<select
+						value={owner}
+						onChange={(event) => {
+							setOwner(event.target.value);
+							try {
+								localStorage.setItem(key, event.target.value);
+							} catch {
+								/* Keep the preference for this visit. */
+							}
+						}}
+					>
+						<option value="">Off</option>
+						{Array.from(new Set(Object.values(owners)), (name) => (
+							<option key={name}>{name}</option>
+						))}
+					</select>
+				</label>
+			)}
+			{alert && (
+				<div role="status" className="alert">
+					{owner} · {alert.origin} · Observed blast radius rose from {alert.previous} to{" "}
+					{alert.next.result?.score} of 100.{" "}
+					<a href={projectLink(projectId, "history") + "/" + alert.next.id}>View outage</a>
+				</div>
+			)}
+		</>
 	);
 }

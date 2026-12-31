@@ -1171,12 +1171,13 @@ export class ProjectRoom extends DurableObject<Env> {
 	}
 
 	/** The latest experiments, optionally only a scenario's or a branch's. */
-	listExperiments(scenario: string | null = null, branch: string | null = null) {
+	listExperiments(scenario: string | null = null, branch: string | null = null, offset = 0) {
 		return this.experiments(
 			`(?1 IS NULL OR context ->> 'scenario' = ?1) AND (?2 IS NULL OR context ->> 'branch' = ?2)
-			ORDER BY started_at DESC LIMIT 100`,
+			ORDER BY started_at DESC,id DESC LIMIT 100 OFFSET ?3`,
 			scenario,
 			branch,
+			offset,
 		).map((e) => this.withResult(e));
 	}
 

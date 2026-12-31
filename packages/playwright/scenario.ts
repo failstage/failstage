@@ -442,3 +442,55 @@ export function sweepMarkdown(
 		rest,
 	].join("\n\n");
 }
+
+/** Round-trip through the same parser as the CLI. Never copy session data or run labels. */
+export function exportConfig(
+	experiment: Pick<Experiment, "failures" | "startedAt" | "endsAt">,
+): string | null {
+	try {
+		const timeout = Math.round((experiment.endsAt - experiment.startedAt) / 1000);
+		const failures: Array<{
+			targets: Array<string>;
+			stages: Array<{ fault: Fault; seconds?: number }>;
+		}> = [];
+		for (const f of experiment.failures) {
+			const targets = f.targets.map((t) =>
+				t.method === "*" && t.path === "*" ? t.origin : t.method + " " + t.origin + t.path,
+			);
+			if (!f.from) {
+				failures.push({ targets, stages: [] });
+			}
+			const last = failures.at(-1);
+			if (!last) {
+				return null;
+			}
+			const { type, status, latencyMs, probability } = f.fault;
+			last.stages.push({
+				fault: { type, status, latencyMs, probability },
+				seconds: f.to === undefined ? undefined : f.to - (f.from ?? 0),
+			});
+		}
+		const config = { timeout, scenarios: [{ name: "Staging outage", failures }] };
+		const parsed = parseConfig(config).scenarios[0];
+		if (
+			parsed.failures.length !== experiment.failures.length ||
+			parsed.failures.some((f, i) => {
+				const source = experiment.failures[i];
+				return (
+					(source.from ?? 0) !== (f.from ?? 0) ||
+					source.to !== f.to ||
+					source.targets.length !== f.targets.length ||
+					f.targets.some((t, j) => {
+						const a = source.targets[j];
+						return t.method !== a.method || t.origin !== a.origin || t.path !== a.path;
+					})
+				);
+			})
+		) {
+			return null;
+		}
+		return JSON.stringify(config, null, 2);
+	} catch {
+		return null;
+	}
+}

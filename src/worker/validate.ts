@@ -266,6 +266,16 @@ const route = (path: string) => (path.includes("#") ? text(path) : normalizePath
 export function parseSettings(value: unknown): Partial<ProjectSettings> {
 	const f = fields(value);
 	const settings: Partial<ProjectSettings> = {};
+	if (f["plans"] !== undefined) {
+		settings.plans = list(f["plans"], 20).map((value) => {
+			const { name, failures, durationSec } = parseStart({
+				...fields(value),
+				sessionIds: [],
+				label: "saved",
+			});
+			return { name, failures, durationSec };
+		});
+	}
 	if (f["checks"] !== undefined) {
 		settings.checks = list(f["checks"], 100).map((entry) => {
 			const c = fields(entry);

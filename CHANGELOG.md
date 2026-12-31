@@ -2,6 +2,12 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.6.0
+
+- Stop one outage independently or stop all. Filter and page through history, pin a comparison, and open older results by ID.
+- Save plans, choose fresh sessions for a rerun or copy a validated Playwright configuration. Opt into in-app service regression alerts.
+- Prepare @failstage/playwright and @failstage/node 0.3.0 for the coverage and assignment changes.
+
 ## 0.5.0
 
 - Replace captured DOM and CSS with layout boxes and text bars. Add local preview, pause, metrics-only mode, picture exclusions and project picture deletion. Error messages require opt-in.

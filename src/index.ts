@@ -539,6 +539,10 @@ async function projectApi(call: Call, project: Project, rest: Array<string>): Pr
 				await room.listExperiments(
 					url.searchParams.get("scenario"),
 					url.searchParams.get("branch"),
+					Math.min(
+						1_000_000,
+						Math.max(0, Number.parseInt(url.searchParams.get("offset") ?? "0", 10) || 0),
+					),
 				),
 			);
 		case "POST experiments": {

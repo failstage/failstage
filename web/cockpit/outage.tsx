@@ -566,6 +566,7 @@ function Launch({
 								<div>
 									<div>
 										<strong className="mono">{s.code}</strong> {s.label || s.browser}
+										{s.server && " · Server effects shared across tabs"}
 									</div>
 									<div className="mono muted">{s.route}</div>
 								</div>

@@ -254,7 +254,7 @@ export function Results({
 					{result.unknownExposure
 						? "No exposure estimate yet."
 						: result.coverage < 1
-							? `${percent(result.coverage)} of the traffic at risk has been tested. The observed number can rise until every affected page is visited.`
+							? `${percent(result.coverage)} of the traffic at risk has been tested. The observed number can rise as faults reach more affected pages.`
 							: "Faults reached every page at risk."}
 					{result.visitedCoverage !== undefined &&
 						!result.unknownExposure &&
