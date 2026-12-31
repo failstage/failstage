@@ -47,7 +47,7 @@ Outage results are deleted after 30 days, like everything else that is recorded.
 
 ## Invite people
 
-Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**. Teammates can do everything with its projects except delete them, which only an owner can do. An owner can make others owners too, and rename the workspace. If a workspace's only owner has left, the administrator can appoint another one under **Admin**.
+Failstage is invite only. The administrator signs in with `ADMIN_TOKEN` and invites customers under **Admin**. Each one gets a workspace that other customers can't see, and can invite teammates under **Team**. Viewers can read results and usage. Members can run outages. Owners manage allowed origins, access tokens and project deletion. An owner can make others owners too, and rename the workspace. If a workspace's only owner has left, the administrator can appoint another one under **Admin**.
 
 There are no passwords: people sign in with a link that works once. Without email, you copy invitation and sign-in links from the cockpit and send them yourself. Only send a link to the person it is for.
 
@@ -96,16 +96,22 @@ Under **Setup**, paste page views from your production analytics, so that scores
 
 Every outage has a time limit that the browser enforces. It also ends if the browser loses contact with the cockpit for 5 seconds, and affected pages show a badge.
 
+### Repeat an outage
+
+History can filter by scenario and branch, compare pinned results, save a plan, or export a Playwright configuration. Reruns require fresh session selection. Coverage counts pages with actual faults. In Services, choose an owner to see in-app regression alerts in this browser.
+
 ### What is recorded
 
-| Recorded                                                                                       | Never sent                                                   |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Page and endpoint paths, with ids replaced by `:id`                                            | Query strings, request and response bodies, headers, cookies |
-| Names of GraphQL operations, status codes, timings, LCP and CLS                                | IP addresses                                                 |
-| Error names and messages, without quoted values and numbers                                    | What people type                                             |
-| During outages, page pictures with all letters and digits masked, and whether your checks held | Images, links, and the original text                         |
+Use `data-preview` with `window.__failstage.preview()` to inspect the route and layout locally. Use `data-paused` to disable the browser SDK. Use `data-metrics-only` to skip pictures or `data-exclude="/account*, /checkout"` to exclude selected routes from pictures. Paths and checks may reveal sensitive information. Keep `data-error-messages` off unless you use synthetic data. The optional Node adapter shares a cookie across tabs and must be disabled separately.
 
-Readable names in URLs can't be told apart from fixed ones. Group them with `data-routes="/products/:slug, /blog/:slug"`. History, outage results and pictures are deleted after 30 days, unless you keep results for longer. Automated tests also record a picture of each page without an outage, masked in the same way.
+| Recorded                                                                      | Excluded from SDK event fields                               |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Page and endpoint paths, with ids replaced by `:id`                           | Query strings, request and response bodies, headers, cookies |
+| Names of GraphQL operations, status codes, timings, LCP and CLS               | IP addresses                                                 |
+| Error categories by default, filtered messages on request                     | Form field values                                            |
+| During outages, layout boxes with bars for text, and whether your checks held | Original page markup and image files                         |
+
+Readable names in URLs can't be told apart from fixed ones. Group them with `data-routes="/products/:slug, /blog/:slug"`. History, outage results and pictures are deleted after 30 days, unless you keep results for longer. Automated tests also record a picture of each page without an outage, using the same layout boxes.
 
 ### Limits
 

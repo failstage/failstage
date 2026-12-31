@@ -84,8 +84,8 @@
 				<div class="pitch">
 					<h1>What does your app do when an API goes down?</h1>
 					<p>
-						Failstage lets you find out on staging. Pick a service, take it down in your own
-						browser, and see which pages break and which ones cope.
+						Simulate an outage on staging. See which pages hit the failure, which ones cope, and
+						which still need a test.
 					</p>
 					<p class="actions">
 						<a class="button" href="https://github.com/failstage/failstage">Get it on GitHub</a>
@@ -149,13 +149,17 @@
 					</li>
 					<li>
 						<h3>You take it down</h3>
-						<p>Only in the browser sessions you choose. Your real services keep running.</p>
+						<p>Choose which browsers experience the outage. Your real services keep running.</p>
 					</li>
 					<li>
-						<h3>You see what broke</h3>
-						<p>Live results, with the page pictured before and during the outage.</p>
+						<h3>You test the fix</h3>
+						<p>Compare runs side by side or export the outage for your Playwright tests.</p>
 					</li>
 				</ol>
+				<p>
+					<a href="/docs#capture">Preview the layout locally</a> before connecting, or collect
+					metrics without pictures.
+				</p>
 				<p class="hosting">
 					<a href="/docs#host-it-yourself">Host it yourself</a> with Docker or on Cloudflare. Our
 					hosted version is invite only for now.
@@ -172,6 +176,11 @@
 					<h2>Product</h2>
 					<ul>
 						<li><a href="/docs">Docs</a></li>
+						<li>
+							<a href="https://github.com/failstage/failstage/blob/main/CHANGELOG.md"
+								>Release notes</a
+							>
+						</li>
 						<li><a href="/test-api-outages">Testing API outages</a></li>
 					</ul>
 				</div>

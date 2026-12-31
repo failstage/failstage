@@ -105,9 +105,10 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 				<p>
 					Failstage is invite only. The administrator signs in with <code>ADMIN_TOKEN</code> and
 					invites customers under <strong>Admin</strong>. Each one gets a workspace that other
-					customers can’t see, and can invite teammates under <strong>Team</strong>. Teammates can
-					do everything with its projects except delete them, which only an owner can do. An owner
-					can make others owners too, and rename the workspace.
+					customers can’t see, and can invite teammates under <strong>Team</strong>. Viewers can
+					read results and usage. Members can run outages. Owners manage allowed origins, project
+					deletion, team roles and access tokens. New tokens expire after 90 days by default. Rotate
+					older tokens to set an expiry. Owners can review recent changes under Team.
 				</p>
 				<p>
 					There are no passwords: people sign in with a link that works once. Without email, you
@@ -230,7 +231,7 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 						<thead>
 							<tr>
 								<th scope="col">Recorded</th>
-								<th scope="col">Never sent</th>
+								<th scope="col">Excluded from SDK event fields</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -243,15 +244,15 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 								<td>IP addresses</td>
 							</tr>
 							<tr>
-								<td>Error names and messages, without quoted values and numbers</td>
-								<td>What people type</td>
+								<td>Error categories by default, optional filtered messages</td>
+								<td>Form field values</td>
 							</tr>
 							<tr>
 								<td>
-									During outages, page pictures with all letters and digits masked, and whether your
-									checks held
+									During outages, simplified layouts with bars for text, and whether your checks
+									held
 								</td>
-								<td>Images, links, and the original text</td>
+								<td>Original page markup and image files</td>
 							</tr>
 						</tbody>
 					</table>
@@ -259,9 +260,51 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 				<p>
 					Readable names in URLs can’t be told apart from fixed ones. Group them with
 					<code>data-routes="/products/:slug, /blog/:slug"</code> on the script tag. Automated tests
-					also record a picture of each page without an outage, masked in the same way.
+					also record a picture of each page without an outage, using the same layout boxes.
 				</p>
 
+				<h2 id="capture">Choose what to capture</h2>
+				<p>
+					In Setup, choose Local preview and install the generated script on staging. Run
+					<code>window.__failstage.preview()</code> in the browser console to inspect the route and
+					layout before connecting. The preview and <code>data-paused</code> modes keep the browser
+					SDK offline. Disable the optional Node adapter separately.
+				</p>
+				<p>
+					Use <code>data-metrics-only</code> to skip pictures, or
+					<code>data-exclude="/account*, /checkout"</code> to skip pictures on selected routes.
+					Metrics and checks still run. Without pictures, text loss cannot be measured. Owners can
+					delete the project’s stored pictures under Setup.
+				</p>
+				<p>
+					Keep secrets out of paths, labels and checks. Browsers receive selectors and expected
+					values for their route. Enable <code>data-error-messages</code> only with synthetic data.
+					Filtering can miss personal information.
+				</p>
+				<p>
+					For server rendering, upgrade the Node adapter and SDK together. Set
+					<code>origin</code> behind a proxy. The adapter verifies the assignment with Failstage.
+					Server outages can affect every tab sharing the staging cookie. Use separate browser
+					profiles to isolate them.
+				</p>
+				<h2 id="replay">Check coverage and repeat an outage</h2>
+				<p>
+					Coverage measures the share of at-risk traffic on pages where a fault actually occurred.
+					Visits are reported separately. An unknown estimate means Failstage needs more evidence.
+					In Playwright, <code>minCoverage</code> sets a threshold from 0 to 1. Required pages need
+					a hit by default. Exit code 3 means the run was inconclusive.
+				</p>
+				<p>
+					In History, filter by branch or scenario. Pin a result and select another to compare
+					outcomes and hit counts. Save a plan, choose fresh sessions to rerun it, or copy a
+					validated <code>failstage.json</code>. Review the targets and add your page expectations
+					before committing it.
+				</p>
+				<p>
+					In Services, select an owner to see regression alerts in this browser. Failstage compares
+					runs of the same single-service plan and branch among the latest 100 results, with at
+					least 80% coverage and no reported drops or missed stages.
+				</p>
 				<h2 id="limits">Limits</h2>
 				<ul>
 					<li>
@@ -303,6 +346,8 @@ FAILSTAGE_DOMAIN=failstage.example.com npm run deploy -- --secrets-file .env.pro
 					<li><a href="#test-every-change">Test every change</a></li>
 					<li><a href="#server-requests">Server requests</a></li>
 					<li><a href="#what-is-recorded">What is recorded</a></li>
+					<li><a href="#capture">Capture options</a></li>
+					<li><a href="#replay">Coverage and replay</a></li>
 					<li><a href="#limits">Limits</a></li>
 					<li><a href="#licenses">Licenses</a></li>
 				</ul>

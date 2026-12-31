@@ -78,18 +78,21 @@
 					<li>page and endpoint addresses, with ids replaced and without query strings</li>
 					<li>the names of GraphQL operations, but not their contents</li>
 					<li>the browser's name, a random session id, and a label if the customer sets one</li>
-					<li>response codes, timings, and error messages without quoted values and numbers</li>
 					<li>
-						during and shortly after a simulated outage, pictures of the page with all letters and
-						digits masked, and one from before it
+						response codes, timings and error categories. Customers can opt into filtered error
+						messages, which may contain personal data
+					</li>
+					<li>
+						during and shortly after a simulated outage, simplified page layouts including sizes,
+						colours and text counts, and one from before it. Customers can turn pictures off
 					</li>
 					<li>
 						during and shortly after a simulated outage, whether the customer's checks held, such as
 						whether a button could be used, and whether the page reacted to a failed action
 					</li>
 					<li>
-						during the customer's automated tests, masked pictures of pages without an outage, and
-						the branch and version of the code that was tested
+						during the customer's automated tests, simplified layouts of pages without an outage,
+						and the branch and version of the code that was tested
 					</li>
 				</ul>
 				<p>
@@ -97,14 +100,20 @@
 					We then receive the same kinds of addresses, response codes and timings from that server,
 					together with the random session id. For this, the script sets a cookie named
 					<code>failstage_session</code> on the customer's site. It holds the random session id and
-					any active simulated outage, and is deleted when the browser is closed. It is off unless
-					the customer turns it on.
+					may include an outage identifier and automated test label. The browser SDK renews active
+					outage cookies for six seconds at a time. The cookie is shared across tabs. It is off
+					unless the customer turns it on.
 				</p>
 				<p>
-					It doesn't send what people type, the contents of requests or responses, or the site's
-					other cookies. The random session id and any active simulated outage are kept in the
-					browser's session storage, which is cleared when the tab is closed. Names in page
+					The script does not read form values into pictures or send request or response bodies or
+					the site's other cookies. The random session id and any active simulated outage are kept
+					in the browser's session storage, which is cleared when the tab is closed. Names in page
 					addresses can be recorded if the customer hasn't grouped those addresses.
+				</p>
+				<p>
+					The cockpit can store an optional service owner preference in this browser for regression
+					alerts. Workspace owners can review up to 200 recent changes, including the actor and
+					action, for up to 30 days.
 				</p>
 				<h2 id="technical-logs">Technical logs</h2>
 				<p>
@@ -129,8 +138,8 @@
 						deleted within about a day.
 					</li>
 					<li>
-						Access tokens: until they are deleted, their creator is removed from the workspace, or
-						the project is deleted.
+						New access tokens expire after 1 to 365 days. Token records remain until they are
+						deleted, their creator is removed from the workspace, or the project is deleted.
 					</li>
 					<li>Invitations: up to about 8 days. Sign-in links: about 2 days.</li>
 					<li>Deleted data can remain in backups for up to 30 more days.</li>
