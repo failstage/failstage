@@ -18,6 +18,9 @@ for (const name of pages) {
 		throw new Error(`${name} loads a script from another site`);
 	}
 }
-if (/cloudflareinsights/.test(headers) || !headers.includes("https://collect.scalable.dk")) {
+if (
+	/cloudflareinsights/.test(headers) ||
+	!headers.includes("https://collect.analytics.tools.scalable.dk")
+) {
 	throw new Error("The security policy in _headers doesn't match the counter");
 }

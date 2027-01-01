@@ -2,6 +2,10 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.7.2
+
+- The public site now sends the same anonymous counts to collect.analytics.tools.scalable.dk. The privacy notice and security policy use the new address. Self-hosted installations need no changes.
+
 ## 0.7.1
 
 - The public site counts visits with Scalable Analytics instead of Cloudflare Web Analytics. It keeps daily totals for 90 days, sets no cookies and respects Global Privacy Control and Do Not Track. The privacy policy explains what is sent. The app and self-hosted copies are unchanged.
