@@ -26,6 +26,6 @@ export async function featureEnabled(
 	} catch {
 		return false;
 	} finally {
-		clearTimeout(timer);
+		if (timer !== undefined) clearTimeout(timer);
 	}
 }
