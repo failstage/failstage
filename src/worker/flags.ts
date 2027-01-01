@@ -10,8 +10,9 @@ export async function featureEnabled(
 		!binding ||
 		new URL(request.url).origin !== "https://app.failstage.com" ||
 		!/^[a-z][a-z0-9-]{0,59}$/.test(key)
-	)
+	) {
 		return false;
+	}
 	const address = request.headers.has("CF-Worker") ? null : request.headers.get("CF-Connecting-IP");
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
@@ -26,6 +27,8 @@ export async function featureEnabled(
 	} catch {
 		return false;
 	} finally {
-		if (timer !== undefined) clearTimeout(timer);
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
 	}
 }
