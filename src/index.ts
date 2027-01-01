@@ -1,3 +1,4 @@
+import { countAction } from "./worker/counts.ts";
 import { APP_PAGES } from "./shared/protocol.ts";
 import type { Account, Project, PublicConfig, Workspace } from "./shared/protocol.ts";
 import {
@@ -248,6 +249,9 @@ async function publicApi(call: Call, route: string): Promise<Response | null> {
 			if ("error" in result) {
 				return fail(409, result.error);
 			}
+			if (result.newSession) {
+				countAction(request, env.APP_COUNTS, ctx, "signup");
+			}
 			return result.newSession ? signedIn(session) : done();
 		}
 		case "POST /auth/logout": {
@@ -375,6 +379,9 @@ async function workspaceApi(
 		case "POST projects": {
 			const { name, origins } = parseProject(await request.json());
 			const result = await registry.createProject(workspace.id, name, origins);
+			if (!("error" in result)) {
+				countAction(request, call.env.APP_COUNTS, ctx, "project_created");
+			}
 			return Response.json(result, { status: "error" in result ? 409 : 201 });
 		}
 		case "PUT ":

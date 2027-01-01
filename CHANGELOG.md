@@ -2,6 +2,10 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.8.0
+
+- The hosted app counts completed signups and successful project creations. It sends only the action name, honors Do Not Track and Global Privacy Control on incoming requests, and keeps working if counting fails. Self-hosted builds have no reporting binding and need no changes.
+
 ## 0.7.3
 
 - The public site counts approved page labels and recent views. The privacy notice describes these counts and the planned hosted app totals. Self-hosted installations need no changes.

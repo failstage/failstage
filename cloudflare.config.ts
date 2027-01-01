@@ -17,6 +17,13 @@ const privacyUrl = process.env["FAILSTAGE_PRIVACY_URL"];
 /** How many days outage results are kept. Recorded activity is kept for 30. */
 const resultDays = process.env["FAILSTAGE_RESULT_DAYS"];
 
+// Only the upstream production deployment gets a private counting binding.
+// Local builds, forks and self-hosted copies have no reporting destination.
+const hostedCounts =
+	process.env["GITHUB_REPOSITORY_ID"] === "1507642339" &&
+	process.env["GITHUB_REF"] === "refs/heads/main" &&
+	process.env["GITHUB_JOB"] === "deploy";
+
 export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "failstage",
@@ -31,6 +38,14 @@ export default defineConfig(({ mode }) => ({
 			issues: { enabled: true },
 		},
 		env: {
+			...(hostedCounts && mode === "production"
+				? {
+						APP_COUNTS: bindings.worker({
+							worker: "scalable-analytics",
+							exportName: "FailstageEvents",
+						}),
+					}
+				: null),
 			/** Signs the administrator in. At least 16 characters. */
 			ADMIN_TOKEN: bindings.secret(),
 			PUBLIC_ORIGIN: bindings.text(domain ? "https://" + domain : ""),
