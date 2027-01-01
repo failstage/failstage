@@ -38,8 +38,10 @@
 					We count visits with Scalable Analytics, our own service at
 					collect.analytics.tools.scalable.dk. When you open a page, your browser sends a page view
 					with the kind of place you came from, such as Google, GitHub or Direct. When you follow a
-					link to one of a few sites, such as GitHub or our app, it sends that site's domain. It
-					doesn't send which page you opened or the full address you came from.
+					link to one of a few sites, such as GitHub or our app, it sends that site's domain. Your
+					browser sends a page label from a fixed list or Other. It sends no unrecognized paths,
+					query strings, fragments or full referring addresses. We group recent views by minute and
+					normally remove those counts within 15 minutes.
 				</p>
 				<p>
 					We add these to daily totals by source, country, browser and device type, and keep the
@@ -86,7 +88,10 @@
 					We keep the days on which you used the app, and count how often each of its pages is
 					opened. The page counts are totals that don't show who opened a page. We do this because
 					we have a legitimate interest in knowing whether the service is used and which parts of it
-					help. The app does this itself, without cookies or analytics from anyone else.
+					help. On app.failstage.com, we also count new accounts and projects created. Scalable
+					Analytics receives only the action name and keeps daily totals in the EU for 90 days. We
+					skip these counts when the request includes Do Not Track or Global Privacy Control.
+					Self-hosted copies do not report to us.
 				</p>
 				<h2 id="when-you-use-a-site-that-has-the-failstage-script">
 					When you use a site that has the Failstage script

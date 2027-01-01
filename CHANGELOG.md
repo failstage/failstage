@@ -2,6 +2,10 @@
 
 Versions here refer to the app. The Node and Playwright packages have their own versions.
 
+## 0.7.3
+
+- The public site counts approved page labels and recent views. The privacy notice describes these counts and the planned hosted app totals. Self-hosted installations need no changes.
+
 ## 0.7.2
 
 - The public site now sends the same anonymous counts to collect.analytics.tools.scalable.dk. The privacy notice and security policy use the new address. Self-hosted installations need no changes.
